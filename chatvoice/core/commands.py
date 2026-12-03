@@ -5,7 +5,6 @@ import time
 import uuid
 from typing import Any, Dict, Generator, List, Optional, Tuple, Union
 
-from pydantic import BaseModel, Field
 from simpleeval import InvalidExpression, NameNotDefined, simple_eval
 
 from ..utils.llm import llm_client_response
@@ -195,24 +194,10 @@ def _resolve_prompt_text(
     formatted against the slots directly.
     """
     if text in prompts or text in evaluator.slots:
-        raw_prompt = (
-            prompts[text] if text in prompts else evaluator.slots[text]
-        ).strip()
-        try:
-            # Dynamically build an f-string and evaluate it safely using the
-            # evaluator. Both the format_map pass and the f-string build can
-            # raise (e.g. ValueError on an unbalanced brace in user-supplied
-            # slot text), so they must stay inside the try.
-            fmt_str = (
-                f'f"""{raw_prompt}"""' if "\n" in raw_prompt else f'f"{raw_prompt}"'
-            )
-            fmt_str = fmt_str.format_map(evaluator.slots)
-            return evaluator.eval_expression(fmt_str)
-        except Exception:
-            # If formatting/simpleeval fails, fall back to the raw text
-            return raw_prompt
+        text = (prompts[text] if text in prompts else evaluator.slots[text]).strip()
 
-    # Not a defined prompt: treat it as a raw string and format it
+    # Plain format_map only: slot values hold user input, so the result must
+    # never be evaluated as code.
     try:
         return text.format_map(evaluator.slots)
     except (KeyError, ValueError, IndexError):
@@ -499,7 +484,10 @@ def cmd_say(
         if key in context["templates"]:
             texts = resolve_template(key, context, evaluator)
         else:
-            texts = [key.format_map(evaluator.slots)]
+            try:
+                texts = [key.format_map(evaluator.slots)]
+            except (KeyError, ValueError, IndexError):
+                texts = [key]  # unset slot or literal braces: show the raw text
 
     if texts:
         _record_turn(context, "assistant", "\n".join(str(t) for t in texts))

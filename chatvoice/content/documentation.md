@@ -342,3 +342,22 @@ if sentimiento == "negativo" then tag_conversation revisar_urgente
 
 tag_conversation revisado auto
 ```
+
+## 7. Página de chat (`config.toml`)
+
+Cada proyecto puede ajustar la página de chat con una sección `[chat]` en su `config.toml`, sin copiar plantillas:
+
+```toml
+[chat]
+room_name = "Estudio de bienestar"   # título del chat (por omisión, el nombre del proyecto)
+notice = "Esta conversación se guarda para fines de investigación."  # aviso bajo el encabezado
+typing_animation = true   # el bot "escribe" palabra por palabra (se desactiva si el visitante pide menos movimiento)
+typing_speed = 30         # más alto = más lento
+emoji_picker = true       # botón de emojis junto al campo de texto
+presence = true           # punto y texto "Conectado / Desconectado"
+export = false            # botón para descargar la conversación
+```
+
+El nombre del bot en los mensajes se define en `main.yaml`, en `settings: _name_system`.
+
+Para cambiar el aspecto, crea `templates/api/user/chatbot_interface.html` con `{% extends "user/chatbot_interface_base.html" %}` y redefine solo los bloques que necesites: `chat_header`, `chat_notice`, `chat_empty`, `chat_user_message`, `chat_bot_message`, `chat_input`.

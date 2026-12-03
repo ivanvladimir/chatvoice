@@ -4,7 +4,6 @@ import uuid as uuid_pkg
 from concurrent.futures import ThreadPoolExecutor
 from typing import Annotated
 
-import markdown
 from fastapi import (
     APIRouter,
     Cookie,
@@ -24,6 +23,7 @@ from ...core.dependencies.paths import RuntimeContext, get_project_context
 from ...core.interpreter import Interpreter
 from ...core.logger import get_logger
 from ...core.security import TokenType, create_ws_session_token, decode_ws_token
+from ...core.types import UserRole
 from ...crud.conversations import crud_conversation_logs
 from ...crud.projects import crud_projects
 from ...crud.users import crud_users
@@ -33,11 +33,20 @@ from ...schemas.conversation import (
 )
 from ...sessions.session import ChatSession
 from ...transport.ws import WS
+from ...utils.markdown import render_markdown
 from ..dependencies import get_current_user, get_session_transport, get_ws_session
 
 router = APIRouter(tags=["health"])
 
 log = get_logger(__name__)
+
+
+def can_see_debug(current_user: dict, owner_username: str | None) -> bool:
+    """Slots and tags can hold participant data: only the project owner and
+    staff roles get them."""
+    if current_user.get("role") in (UserRole.admin, UserRole.editor, UserRole.observer):
+        return True
+    return owner_username is not None and current_user["username"] == owner_username
 
 
 @router.post("/ws-session/{script}", name="establish_ws_session_")
@@ -77,6 +86,11 @@ async def establish_ws_session(
                 db, project_name=script, owner_id=owner["id"], is_deleted=False
             )
             if project:
+                if project["import_status"] != "ready" or not project["is_active"]:
+                    raise HTTPException(
+                        status_code=409,
+                        detail="Proyecto no disponible: inactivo, o importación o revisión pendiente",
+                    )
                 project_id = project["id"]
 
     session_id = str(uuid_pkg.uuid4())
@@ -92,7 +106,9 @@ async def establish_ws_session(
     )
 
     # 2. Create new session
-    interpreter = Interpreter(
+    # Reads files and queries the DB synchronously: keep it off the event loop.
+    interpreter = await asyncio.to_thread(
+        Interpreter,
         script_path,
         user_id=user_id,
         settings={},
@@ -106,6 +122,7 @@ async def establish_ws_session(
     session = request.app.state.transport.create_session_replacing(
         user_id, script, interpreter, session_id=session_id
     )
+    session.can_debug = can_see_debug(current_user, username)
 
     # 3. Generate token & set cookie
     # Lifespan comes from settings.WS_SESSION_EXPIRE_MINUTES (see
@@ -125,6 +142,15 @@ async def establish_ws_session(
             "message": "Session created",
             "status": "ok",
             "session_id": session.session_id,
+            "can_debug": session.can_debug,
+            # Authors jump from a test run straight to its transcript.
+            "log_url": str(
+                request.url_for(
+                    "conversation_view", conversation_uuid=conversation_log["uuid"]
+                )
+            )
+            if session.can_debug and conversation_log
+            else None,
         }
     )
 
@@ -221,7 +247,6 @@ async def websocket_endpoint(
         return
 
     await websocket.accept()
-    md = markdown.Markdown(extensions=["meta", "tables", "fenced_code", "footnotes"])
 
     try:
         while True:
@@ -241,24 +266,30 @@ async def websocket_endpoint(
             m = await asyncio.get_event_loop().run_in_executor(executor, session.recv)
 
             if m is None:
+                # Script finished on its own (not replaced/stopped): tell the
+                # client so it can show an ending instead of "disconnected".
+                if not session._stop_event.is_set():
+                    await websocket.send_json({"type": "end"})
                 break
 
             cmd = m.get("cmd")
             args = m.get("args", [])
 
             if cmd == "say" and args:
-                _name_system = session.interpreter.settings.get("_name_user", "System")
+                _name_system = session.interpreter.settings.get("_name_system", "Bot")
                 for msg in args:
-                    html_msg = md.convert(msg)
+                    # Bot text can carry LLM output or echoed participant input:
+                    # sanitize like the transcript view does.
+                    html_msg = render_markdown(msg)[1]
                     await websocket.send_json(
                         {"type": "message", "user": _name_system, "message": html_msg}
                     )
 
-            elif cmd == "info" and args:
+            elif cmd == "info" and args and session.can_debug:
                 json_message = tuples_to_json_string(args)
                 await websocket.send_json({"type": "tags", "message": json_message})
 
-            elif cmd == "tag" and args:
+            elif cmd == "tag" and args and session.can_debug:
                 await websocket.send_json(
                     {"type": "divider", "tag": args[0], "message": "\n".join(args[1:])}
                 )

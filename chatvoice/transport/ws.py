@@ -5,36 +5,16 @@ from ..core.interpreter import Interpreter
 from ..core.logger import get_logger
 from ..sessions.manager import SessionManager
 from ..sessions.session import ChatSession
-from ..store.memory import MemoryStateStore
 
 log = get_logger(__name__)
 
 
 class WS:
-    def __init__(self, store_type: str = "memory"):
+    def __init__(self):
         """Initialize the WebSocket transport layer."""
         init_db()
-
-        if store_type.startswith("memory"):
-            self.store = MemoryStateStore()
-        # elif store_type.startswith("sql"):
-        #     self.store = SqlStateStore()
-        else:
-            raise ValueError(f"Unknown store type: {store_type}")
-
-        self.session_manager = SessionManager(self.store)
-        log.info(f"WS transport initialized with {store_type} store")
-
-    def create_session(
-        self,
-        user_id: int | str,
-        interpreter: "Interpreter",
-        session_id: Optional[str] = None,
-    ) -> ChatSession:
-        """Create and start a new chat session."""
-        session = self.session_manager.create(user_id, interpreter, session_id)
-        log.info(f"Created session {session.session_id} for user {user_id}")
-        return session
+        self.session_manager = SessionManager()
+        log.info("WS transport initialized")
 
     def create_session_replacing(
         self,
@@ -73,16 +53,6 @@ class WS:
     def remove_session(self, session_id: str) -> bool:
         """Stop and remove a session. Returns True if it existed."""
         return self.session_manager.remove(session_id)
-
-    def validate(self, session_id: str) -> Optional[int | str]:
-        """
-        Validate a session exists and return the user_id.
-        Returns None if invalid.
-        """
-        session = self.get_session(session_id)
-        if session:
-            return session.user_id
-        return None
 
     def shutdown(self):
         """Stop all active sessions. Call on app shutdown."""

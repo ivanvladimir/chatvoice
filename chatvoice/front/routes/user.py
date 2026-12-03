@@ -131,11 +131,14 @@ async def chat(
                 script=script,
             ),
             
-            # Configure these from your database or settings
-            "chat_room_name": "Consulta",  # Custom room name
-            "show_debug": True,  # Disable debug button
-            "show_export": False,  # Disable download button
-            "enable_user_typing": True,  # Enable typing animation
-            "user_typing_speed": 30,  # Speed in ms per character
+            # Defaults, overridable per project with `[chat]` in its config.toml.
+            "chat_room_name": ctx.chat.get("room_name", script),
+            "chat_notice": ctx.chat.get("notice"),
+            "show_debug": True,  # the server still decides who gets debug data
+            "show_export": ctx.chat.get("export", False),
+            "enable_user_typing": ctx.chat.get("typing_animation", True),
+            "user_typing_speed": ctx.chat.get("typing_speed", 30),  # ×3 = ms between words
+            "emoji_picker": ctx.chat.get("emoji_picker", True),
+            "presence": ctx.chat.get("presence", True),
         },
     )

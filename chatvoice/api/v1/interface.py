@@ -22,6 +22,7 @@ async def chatbot_interface(
         request=request,
         name="user/chatbot_interface.html",
         context={
+            "chat_notice": ctx.chat.get("notice"),
             "url_start": request.url_for(
                 "establish_ws_session", script=script, username=username
             )

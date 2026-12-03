@@ -2,6 +2,7 @@ import asyncio
 import io
 import math
 import re
+import shutil
 import unicodedata
 import zipfile
 from datetime import UTC, datetime
@@ -49,6 +50,7 @@ from ...utils.markdown import render_markdown
 from ...utils.project import (
     GitImportError,
     clone_project_directory,
+    python_files,
     create_project_directory,
     derive_project_name_from_git_url,
     list_project_files,
@@ -79,6 +81,7 @@ async def get_project_base(
     project_uuid: UUID,
     db: Annotated[AsyncSession, Depends(async_get_db)],
     current_user: dict = Depends(get_current_editor),
+    need_edit: bool = False,
 ) -> tuple[Path, dict]:
     """DRY helper: Fetches project, verifies owner/member access, and resolves base path."""
     project = await crud_projects.get(db, uuid=project_uuid, is_deleted=False)
@@ -90,6 +93,8 @@ async def get_project_base(
             ProjectMember.project_id == project["id"],
             ProjectMember.user_id == current_user["id"],
         )
+        if need_edit:
+            member_stmt = member_stmt.where(ProjectMember.permission == "edit")
         if not (await db.execute(member_stmt)).scalar_one_or_none():
             raise HTTPException(status_code=404, detail="Project not found.")
 
@@ -171,7 +176,9 @@ async def upload_files(
     files: list[UploadFile] = FileForm(...),
     directory: str = Form(""),
 ):
-    base_path, project = await get_project_base(project_uuid, db, current_user)
+    base_path, project = await get_project_base(
+        project_uuid, db, current_user, need_edit=True
+    )
 
     if not base_path.is_dir():
         raise HTTPException(
@@ -226,7 +233,9 @@ async def delete_file(
     db: Annotated[AsyncSession, Depends(async_get_db)],
     current_user: dict = Depends(get_current_editor_or_admin),
 ):
-    base_path, project = await get_project_base(project_uuid, db, current_user)
+    base_path, project = await get_project_base(
+        project_uuid, db, current_user, need_edit=True
+    )
     target_file = _validate_file_path(base_path, body.path.strip())
 
     if not target_file.exists():
@@ -318,7 +327,9 @@ async def create_file(
     db: Annotated[AsyncSession, Depends(async_get_db)],
     current_user: dict = Depends(get_current_editor_or_admin),
 ):
-    base_path, project = await get_project_base(project_uuid, db, current_user)
+    base_path, project = await get_project_base(
+        project_uuid, db, current_user, need_edit=True
+    )
     file_path_str = body.path.strip()
 
     if not file_path_str:
@@ -454,7 +465,9 @@ async def save_file(
     current_user: dict = Depends(get_current_editor_or_admin),
 ):
     """Saves the file. Called by standard JS fetch."""
-    base_path, project = await get_project_base(project_uuid, db, current_user)
+    base_path, project = await get_project_base(
+        project_uuid, db, current_user, need_edit=True
+    )
     target_file = _validate_file_path(base_path, filename)
 
     if target_file.suffix.lower() not in ALLOWED_EXTENSIONS:
@@ -513,7 +526,7 @@ async def _run_git_import(
 ) -> None:
     """Background task: clones the repo, then updates the project's status."""
     try:
-        await clone_project_directory(username, project_name, git_url)
+        project_dir = await clone_project_directory(username, project_name, git_url)
     except (GitImportError, FileExistsError, OSError) as e:
         async with local_session() as db:
             await crud_projects.update(
@@ -526,7 +539,10 @@ async def _run_git_import(
     async with local_session() as db:
         await crud_projects.update(
             db,
-            object=ProjectUpdate(import_status="ready"),
+            # .py files run unsandboxed: an admin must accept them first.
+            object=ProjectUpdate(
+                import_status="review" if python_files(project_dir) else "ready"
+            ),
             uuid=project_uuid,
         )
 
@@ -913,6 +929,20 @@ async def delete_project_htmx(
         db,
         uuid=project_uuid,
     )
+
+    # Move the files aside: frees the name for reuse and stops the bot from
+    # running. .trash/<user>/<name>-<ts> can't match a /<username>/<script> URL.
+    owner = await crud_users.get(db, id=project["owner_id"])
+    project_dir = Path("conversations") / owner["username"] / project["project_name"]
+    if project_dir.is_dir():
+        timestamp = datetime.now(UTC).strftime("%Y%m%d_%H%M%S")
+        trash_dir = Path("conversations") / ".trash" / owner["username"]
+        await asyncio.to_thread(trash_dir.mkdir, parents=True, exist_ok=True)
+        await asyncio.to_thread(
+            shutil.move,
+            project_dir,
+            trash_dir / f"{project['project_name']}-{timestamp}",
+        )
 
     # Not 204: htmx never swaps content on a 204 response, even with
     # swap:'delete', so the card removal on the client would silently no-op.

@@ -1,0 +1,164 @@
+import pytest
+
+from chatvoice.core.commands import _resolve_prompt_text
+from chatvoice.core.conversation import Conversation
+from chatvoice.core.expresion_evaluator import ExpressionEvaluator
+
+
+def test_prompt_fills_slots_with_quotes_and_never_evaluates_them():
+    ev = ExpressionEvaluator(
+        {"secret_fn": lambda: "LEAK"}, {"answer": 'I said "hi" {secret_fn()}'}
+    )
+    out = _resolve_prompt_text("p", {"p": "User wrote: {answer}"}, ev)
+    assert out == 'User wrote: I said "hi" {secret_fn()}'
+
+
+def test_bad_yaml_raises_instead_of_exiting(tmp_path):
+    (tmp_path / "main.yaml").write_text("script: [unclosed\n")
+    with pytest.raises(ValueError, match="Invalid YAML"):
+        Conversation(str(tmp_path), user_id=1)
+
+
+def test_plugin_path_cannot_leave_plugins_dir(tmp_path):
+    (tmp_path / "main.yaml").write_text("plugins: ['../../other/plugins/x.py']\n")
+    with pytest.raises(ValueError, match="Plugin outside"):
+        Conversation(str(tmp_path), user_id=1)
+
+
+def test_python_files_finds_code_but_skips_git(tmp_path):
+    from chatvoice.utils.project import python_files
+
+    for rel in ("plugins/a.py", "lib/b.py", ".git/hooks/c.py", "main.yaml"):
+        (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / rel).write_text("")
+    assert [p.relative_to(tmp_path).as_posix() for p in python_files(tmp_path)] == [
+        "lib/b.py",
+        "plugins/a.py",
+    ]
+
+
+def test_parse_line_guard_and_pipe():
+    from chatvoice.core.parser import Clause, parse_line
+
+    say, set_ = parse_line('if x == 1 or not b then say "hi there" | set y').commands
+    assert (say.name, say.args, say.condition_type) == ("say", ("hi there",), "if")
+    assert say.condition.clauses == (
+        Clause(left="x", op="==", right="1"),
+        Clause(left="b", negate=True),
+    )
+    assert (set_.name, set_.args, set_.condition) == ("set", ("y",), None)
+
+
+def _run(tmp_path, main_yaml, answers=()):
+    from chatvoice.core.interpreter import Interpreter
+
+    (tmp_path / "main.yaml").write_text(main_yaml)
+    answers = iter(answers)
+    interp = Interpreter(tmp_path, user_id=1)
+    said = [m["args"] for m in interp.run(lambda: next(answers)) if m["cmd"] == "say"]
+    return said, interp
+
+
+def test_strategy_ending_in_solve_resumes_main_script(tmp_path):
+    said, _ = _run(
+        tmp_path,
+        """
+script:
+  - solve a
+  - say "end {n}{m}"
+strategies:
+  a:
+    - set n 1
+    - solve b
+  b:
+    - set m 2
+""",
+    )
+    assert said == [["end 12"]]
+
+
+def test_while_repeats_until_condition_false(tmp_path):
+    said, _ = _run(
+        tmp_path,
+        """
+script:
+  - while not done then listen done
+  - say "got {done}"
+""",
+        answers=["", "", "yes"],
+    )
+    assert said == [["got yes"]]
+
+
+def test_sub_conversation_returns_slot_to_parent(tmp_path):
+    (tmp_path / "ask.yaml").write_text("script:\n  - listen name\n  - return name\n")
+    said, _ = _run(
+        tmp_path,
+        """
+conversations:
+  - ask.yaml
+script:
+  - solve ask
+  - say "hola {name}"
+""",
+        answers=["Ana"],
+    )
+    assert said == [["hola Ana"]]
+
+
+def test_say_with_unset_slot_shows_raw_text(tmp_path):
+    said, _ = _run(tmp_path, 'script:\n  - say "hola {nadie}"\n')
+    assert said == [["hola {nadie}"]]
+
+
+def test_debug_data_only_for_owner_and_staff():
+    from chatvoice.api.v1.ws import can_see_debug
+
+    assert can_see_debug({"username": "ana", "role": "user"}, "ana")
+    assert can_see_debug({"username": "bob", "role": "editor"}, "ana")
+    assert can_see_debug({"username": "bob", "role": "admin"}, None)
+    assert not can_see_debug({"username": "bob", "role": "user"}, "ana")
+    assert not can_see_debug({"username": "bob", "role": "user"}, None)
+
+
+def test_project_templates_fall_back_to_core():
+    from chatvoice.core.dependencies.paths import get_project_context
+
+    ctx = get_project_context(None, "hello_world")
+    # hello_world has no chat templates of its own: core fills in...
+    assert ctx.templates_api.env.get_template("user/chatbot_interface.html")
+    # ...while its own base.html still wins over core's.
+    base = ctx.templates_front.env.loader.get_source(ctx.templates_front.env, "base.html")
+    assert "conversations/hello_world" in base[1]
+
+
+def test_bot_html_is_sanitized():
+    from chatvoice.utils.markdown import render_markdown
+
+    html = render_markdown('hola <img src=x onerror=alert(1)><script>x()</script> **ok**')[1]
+    assert "onerror" not in html and "<script" not in html
+    assert "<strong>ok</strong>" in html
+
+
+def test_project_chat_settings_come_from_config(tmp_path, monkeypatch):
+    from chatvoice.core.dependencies import paths
+
+    (tmp_path / "demo").mkdir()
+    (tmp_path / "demo" / "config.toml").write_text(
+        '[chat]\ntyping_animation = false\nnotice = "Aviso del estudio"\n'
+    )
+    import types
+
+    real = paths.settings
+    fake = types.SimpleNamespace(
+        resolved_conversation_dir=lambda: tmp_path,
+        CONTENT_DIR_PATH=real.CONTENT_DIR_PATH,
+        TEMPLATES_FRONT_PATH=real.TEMPLATES_FRONT_PATH,
+        TEMPLATES_API_PATH=real.TEMPLATES_API_PATH,
+    )
+    monkeypatch.setattr(paths, "settings", fake)
+    assert paths.get_project_context(None, "demo").chat == {
+        "typing_animation": False,
+        "notice": "Aviso del estudio",
+    }
+    assert paths.default_runtime_context.chat == {}

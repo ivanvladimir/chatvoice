@@ -11,7 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ..crud.users import crud_users
 from .config import settings
 from .db.crud_token_blacklist import crud_token_blacklist
-from .schemas import TokenBlacklistCreate, TokenData
+from .schemas import TokenData
 
 # =============================================================================
 # Configuration
@@ -217,34 +217,3 @@ def decode_ws_token(token: str) -> dict | None:
         return None
 
     return payload
-
-
-# =============================================================================
-# Token Blacklisting
-# =============================================================================
-
-
-async def _blacklist_single_token(token: str, db: AsyncSession) -> None:
-    try:
-        payload = jwt.decode(
-            token, SECRET_KEY.get_secret_value(), algorithms=[ALGORITHM]
-        )
-        exp_timestamp = payload.get("exp")
-        if exp_timestamp is not None:
-            expires_at = datetime.fromtimestamp(exp_timestamp, tz=UTC)
-            await crud_token_blacklist.create(
-                db, object=TokenBlacklistCreate(token=token, expires_at=expires_at)
-            )
-    except JWTError:
-        pass
-
-
-async def blacklist_token(token: str, db: AsyncSession) -> None:
-    await _blacklist_single_token(token, db)
-
-
-async def blacklist_tokens(
-    access_token: str, refresh_token: str, db: AsyncSession
-) -> None:
-    await _blacklist_single_token(access_token, db)
-    await _blacklist_single_token(refresh_token, db)

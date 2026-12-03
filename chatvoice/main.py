@@ -245,6 +245,19 @@ def audit_admin_users(
 
 @cli.command
 @with_logging
+def review_plugins(
+    logging_json: bool = False,
+    logging_level: str = "debug",  # More verbose for admin operations
+    logging_file: str = CHATVOICE_LOG_FILE,
+) -> None:
+    """Review .py files of git-imported projects: accept or delete each one."""
+    from .utils.project import review_plugins
+
+    review_plugins()
+
+
+@cli.command
+@with_logging
 def create_tier(
     logging_json: bool = False,
     logging_level: str = "debug",  # More verbose for admin operations

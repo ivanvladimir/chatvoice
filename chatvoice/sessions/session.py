@@ -4,7 +4,6 @@ from typing import Optional
 
 from ..core.interpreter import Interpreter, InterpreterStop
 from ..core.logger import get_logger
-from ..store.base import BaseStateStore
 
 log = get_logger(__name__)
 
@@ -18,13 +17,13 @@ class ChatSession:
         user_id: str,
         session_id: str,
         interpreter: "Interpreter",
-        store: "BaseStateStore",
     ):
         self.user_id = user_id
         self.session_id = session_id
         self.interpreter_name = interpreter.name
         self.interpreter = interpreter
-        self.store = store
+        # Debug output (info slots, tags) is only sent to authors/staff.
+        self.can_debug = False
 
         self._inbox: queue.Queue = queue.Queue()
         self._outbox: queue.Queue = queue.Queue()
@@ -84,10 +83,8 @@ class ChatSession:
         raise InterpreterStop(Exception("Session stopped"))
 
     def _run(self, interpreter: "Interpreter"):
-        state = self.store.get(self.user_id, self.interpreter_name, self.session_id)
-
         try:
-            gen = interpreter.run(self._recv_from_user, state)
+            gen = interpreter.run(self._recv_from_user)
             for message in gen:
                 if self._stop_event.is_set():
                     break
@@ -99,14 +96,6 @@ class ChatSession:
             log.exception(f"Error in session {self.session_id}")
             self._send_to_user({"cmd": "error", "args": [str(e)]})
         finally:
-            # Persist final state
-            final_state = {
-                "slots": dict(interpreter.conversation.slots),
-                "history": list(interpreter.history),
-            }
-            self.store.set(
-                self.user_id, final_state, self.interpreter_name, self.session_id
-            )
             interpreter.conversation_store.close(interpreter.conversation_log_id)
             # Signal to WebSocket handler that we're done
             self._outbox.put(None)

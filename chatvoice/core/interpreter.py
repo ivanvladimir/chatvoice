@@ -185,25 +185,10 @@ class Interpreter:
                 # Execute the parsed chain (e.g., "say hello | set var 1")
                 yield from self._run_chain(chain, callback)
 
-                # Stack Unwinding: If commands run out, check if we returning from a jump
-                if not self.state.commands and self.state.stack:
-                    obj = self.state.stack.pop()
-
-                    if len(obj) == 1:  # Returning from a Strategy
-                        self.state.commands = obj[0]
-                        log.info("Resuming after strategy")
-
-                    elif len(obj) == 2:  # Returning from a Sub-conversation
-                        old_conversation, commands = obj
-                        # Map returned variables back into the parent conversation's slots
-                        old_conversation.slots.update(self.state.conversation.return_)
-
-                        self.state.conversation = old_conversation
-                        self.state.commands = commands
-
-                        log.info("Resuming execution of parent conversation")
-                        # CRITICAL: Sync the evaluator with the parent conversation's updated slots
-                        self.evaluator.update_slots(self.state.conversation.slots)
+                # Commands ran out: return from jumps until there is work left
+                # (a strategy ending in `solve` resumes onto an empty queue).
+                while not self.state.commands and self.state.stack:
+                    self._unwind_one()
 
         except CommandError as e:
             log.error(f"Execution halted due to CommandError: {e}")
@@ -358,21 +343,26 @@ class Interpreter:
             if not self.state.commands:
                 if len(self.state.stack) <= target_depth:
                     return
-                obj = self.state.stack.pop()
-
-                if len(obj) == 1:  # Returning from a Strategy
-                    self.state.commands = obj[0]
-                    log.info("Resuming after strategy")
-                else:  # Returning from a Sub-conversation
-                    old_conversation, commands = obj
-                    old_conversation.slots.update(self.state.conversation.return_)
-                    self.state.conversation = old_conversation
-                    self.state.commands = commands
-                    log.info("Resuming execution of parent conversation")
-                    self.evaluator.update_slots(self.state.conversation.slots)
+                self._unwind_one()
 
                 if len(self.state.stack) <= target_depth:
                     return
+
+    def _unwind_one(self) -> None:
+        """Return from the innermost strategy or sub-conversation jump."""
+        obj = self.state.stack.pop()
+        if len(obj) == 1:  # Returning from a Strategy
+            self.state.commands = obj[0]
+            log.info("Resuming after strategy")
+        else:  # Returning from a Sub-conversation
+            old_conversation, commands = obj
+            # Map returned variables back into the parent conversation's slots
+            old_conversation.slots.update(self.state.conversation.return_)
+            self.state.conversation = old_conversation
+            self.state.commands = commands
+            log.info("Resuming execution of parent conversation")
+            # Sync the evaluator with the parent conversation's updated slots
+            self.evaluator.update_slots(self.state.conversation.slots)
 
     def _dispatch(
         self, c: Command, is_continuation: bool, callback: callable

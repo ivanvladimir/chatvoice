@@ -9,8 +9,7 @@ log = logging.getLogger(__name__)
 
 
 class SessionManager:
-    def __init__(self, store):
-        self.store = store
+    def __init__(self):
         self._sessions: dict[str, ChatSession] = {}
         self._lock = threading.Lock()
 
@@ -21,7 +20,7 @@ class SessionManager:
         session_id: Optional[str] = None,
     ) -> ChatSession:
         session_id = session_id or str(uuid.uuid4())
-        session = ChatSession(user_id, session_id, conversation, self.store)
+        session = ChatSession(user_id, session_id, conversation)
 
         with self._lock:
             # Clean up any previous session for this ID if somehow duplicated
@@ -54,7 +53,7 @@ class SessionManager:
         both survive as orphaned, un-cleaned-up interpreters.
         """
         session_id = session_id or str(uuid.uuid4())
-        session = ChatSession(user_id, session_id, conversation, self.store)
+        session = ChatSession(user_id, session_id, conversation)
 
         with self._lock:
             stale_ids = [

@@ -84,6 +84,10 @@ async def clone_project_directory(
     process = await asyncio.create_subprocess_exec(
         "git",
         "clone",
+        # Links become plain files: a link like notes.md -> plugins/x.py would
+        # let the file editor rewrite plugin code after an admin approved it.
+        "-c",
+        "core.symlinks=false",
         "--depth",
         "1",
         "--",
@@ -115,6 +119,60 @@ async def clone_project_directory(
         )
 
     return project_dir
+
+
+def python_files(project_dir: Path) -> list[Path]:
+    """Every .py in the project (outside .git). Plugins run unsandboxed on the
+    server, so a git import holding any of these waits for `review-plugins`."""
+    return sorted(
+        p
+        for p in project_dir.rglob("*.py")
+        if ".git" not in p.relative_to(project_dir).parts
+    )
+
+
+def review_plugins() -> None:
+    """Admin CLI: show each .py of projects in "review", accept or delete it,
+    then mark the project ready. Editors can't add or edit .py files through
+    the app, so what is accepted here is what runs."""
+    from rich import print
+    from rich.prompt import Confirm
+    from rich.rule import Rule
+    from rich.syntax import Syntax
+    from sqlalchemy import select
+
+    from ..core.db.database_sync import get_db_ctx, init_db
+    from ..models import Project, User
+
+    init_db()
+    with get_db_ctx() as db:
+        rows = db.execute(
+            select(Project, User.username)
+            .join(User, User.id == Project.owner_id)
+            .where(Project.import_status == "review", Project.is_deleted.is_(False))
+        ).all()
+        if not rows:
+            print("[green]No projects waiting for plugin review.[/]")
+            return
+
+        for project, username in rows:
+            project_dir = Path("conversations") / username / project.project_name
+            print(
+                f"\n[bold]Project: {username}/{project.project_name}[/]  ({project.source_url})"
+            )
+            for path in python_files(project_dir):
+                rel = path.relative_to(project_dir)
+                print(Rule(str(rel), align="left"))
+                code = path.read_text(encoding="utf-8", errors="replace")
+                print(Syntax(code, "python", line_numbers=True, word_wrap=True))
+                if Confirm.ask(f"Accept [cyan]{rel}[/]?", default=False):
+                    print(f"[green]accepted {rel}[/]")
+                else:
+                    path.unlink()
+                    print(f"[red]deleted {rel}[/]")
+            project.import_status = "ready"
+            db.commit()  # keep finished projects if the admin stops midway
+            print(f"[green]Project {username}/{project.project_name} is now ready.[/]")
 
 
 def create_project_directory(

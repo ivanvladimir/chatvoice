@@ -1,6 +1,9 @@
 <!DOCTYPE html>
-<html lang="en" data-theme="emerald">
+<html lang="es" data-theme="emerald">
 <head>
+    {% block analytics %}
+    {# Chat pages carry study conversations; never send them to a third party. #}
+    {% if not script %}
     <!-- Google tag (gtag.js) -->
     <script async src="https://www.googletagmanager.com/gtag/js?id=G-DEB1MGBNR1"></script>
     <script>
@@ -10,8 +13,10 @@
 
       gtag('config', 'G-DEB1MGBNR1');
     </script>
+    {% endif %}
+    {% endblock %}
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, interactive-widget=resizes-content">
     <title>{% block title %}Home{% endblock %} | Chatvoice</title>
 
     <!-- Tailwind CSS + DaisyUI -->
@@ -30,7 +35,9 @@
           crossorigin="anonymous"></script>
 
     <!-- Alpine.js -->
-    <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.x.x/dist/cdn.min.js"></script>
+    <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.17.6/dist/cdn.min.js"
+          integrity="sha384-xIMl+lkjsDN8G/RIDBscY4bn6EwDgUiYfxXAt02gtaARqjJCvekwd9j1fMnY6n5x"
+          crossorigin="anonymous"></script>
 
     {% block head %}{% endblock %}
 </head>
@@ -170,12 +177,12 @@
             :class="{ 'modal-open': showLoginModal }"
             @click.self="closeLoginModal()">
         <div class="modal-box">
-            <h3 class="font-bold text-lg flex items-center gap-2">
+            <h2 class="font-bold text-lg flex items-center gap-2">
                 <svg xmlns="http://www.w3.org/2000/svg" class="h-6 w-6 text-primary" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                     <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" />
                 </svg>
                 Entrar
-            </h3>
+            </h2>
             <p class="py-2 text-base-content/60">Ingresa tu usuario y contraseña para entrar</p>
             
             <form @submit.prevent="handleLogin()">
@@ -236,20 +243,20 @@
             class="modal" 
             :class="{ 'modal-open': showSessionExpired }">
         <div class="modal-box">
-            <h3 class="font-bold text-lg text-warning flex items-center gap-2">
+            <h2 class="font-bold text-lg text-warning flex items-center gap-2">
                 <svg xmlns="http://www.w3.org/2000/svg" class="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                     <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-2.5L13.732 4c-.77-.833-1.964-.833-2.732 0L4.082 16.5c-.77.833.192 2.5 1.732 2.5z" />
                 </svg>
-                Session Expired
-            </h3>
-            <p class="py-4">Your session has expired. Please sign in again to continue.</p>
+                Tu sesión expiró
+            </h2>
+            <p class="py-4">Vuelve a entrar para continuar donde estabas.</p>
             <div class="modal-action">
                 <button class="btn btn-primary" @click="showSessionExpired = false; showLoginModal = true">
-                    Sign In Again
+                    Entrar de nuevo
                 </button>
             </div>
             <form method="dialog" class="modal-backdrop">
-                <button @click="showSessionExpired = false">close</button>
+                <button @click="showSessionExpired = false">cerrar</button>
             </form>
         </div>
     </dialog>
@@ -261,12 +268,12 @@
                 :class="{ 'modal-open': isOpen }"
                 @click.self="close()">
             <div class="modal-box max-w-sm">
-                <h3 class="font-bold text-lg flex items-center gap-2 text-error">
+                <h2 class="font-bold text-lg flex items-center gap-2 text-error">
                     <svg xmlns="http://www.w3.org/2000/svg" class="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-2.5L13.732 4c-.77-.833-1.964-.833-2.732 0L4.082 16.5c-.77.833.192 2.5 1.732 2.5z" />
                     </svg>
                     <span x-text="title"></span>
-                </h3>
+                </h2>
                 <p class="py-4 text-base-content/80" x-text="message"></p>
                 <div class="modal-action">
                     <button class="btn" @click="close()">Cancelar</button>
@@ -274,7 +281,7 @@
                 </div>
             </div>
             <form method="dialog" class="modal-backdrop">
-                <button @click="close()">close</button>
+                <button @click="close()">cerrar</button>
             </form>
         </dialog>
     </div>
@@ -290,8 +297,8 @@
         </template>
     </div>
 
-    <!-- Footer -->
-    {% include "footer.html" %}
+    <!-- Footer (the chat page drops it so the conversation owns the screen) -->
+    {% block footer %}{% include "footer.html" %}{% endblock %}
 
     <!-- Alpine.js Auth Component -->
     <script>

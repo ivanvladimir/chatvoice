@@ -11,18 +11,15 @@ from ..core.logger import get_logger
 from ..models import User
 from ..schemas.user import UserRead
 from ..sessions.manager import SessionManager
-from ..store.memory import MemoryStateStore
 
 log = get_logger(__name__)
 
 
 class Console:
-    def __init__(self, store_type: str = "memory"):
+    def __init__(self):
         """Initializating the console"""
         init_db()
-        if store_type.startswith("memory"):
-            self.store = MemoryStateStore()
-            self.session_manager = SessionManager(self.store)
+        self.session_manager = SessionManager()
         self.console = PConsole(record=True)
         log.info("Starting console chat")
 

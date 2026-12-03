@@ -1,0 +1,250 @@
+{# Core chat panel. Projects customize it by creating user/chatbot_interface.html
+   with {% extends "user/chatbot_interface_base.html" %} and overriding only the
+   blocks they need: chat_header, chat_notice, chat_empty, chat_user_message,
+   chat_bot_message, chat_input. #}
+<div x-data="chatbotApp('{{ url_start }}', '{{ url_ws }}', window.chatbotConfig || {})"
+     @click.stop class="w-full h-full">
+    <div class="flex flex-col h-[calc(100dvh-8rem)] max-w-3xl mx-auto w-full">
+        
+        {% block chat_header %}
+        {# ─── Chat Header ─── #}
+        <div class="flex items-center justify-between px-4 py-3 border-b border-base-300 bg-base-200/50 rounded-t-2xl">
+            <div class="flex items-center gap-3">
+                <div class="avatar placeholder" aria-hidden="true">
+                    <div class="bg-primary text-primary-content w-10 rounded-full">
+                        <span class="text-base font-semibold" x-text="roomName.charAt(0).toUpperCase()"></span>
+                    </div>
+                </div>
+                <div>
+                    {# ─── DYNAMIC ROOM NAME ─── #}
+                    <h1 class="font-semibold text-sm" x-text="roomName"></h1>
+                    <div class="flex items-center gap-1.5" x-show="presenceEnabled">
+                        <div class="w-2 h-2 rounded-full" :class="isConnected ? 'bg-success' : 'bg-error'"></div>
+                        <span class="text-xs text-base-content/60" x-text="isConnected ? 'Conectado' : 'Desconectado'"></span>
+                    </div>
+                </div>
+            </div>
+            
+            <div class="flex items-center gap-2">
+                {# ─── CONDITIONAL DEBUG MODE TOGGLE ─── #}
+                <template x-if="showDebug">
+                    <label class="flex items-center gap-2 px-2 py-1 rounded-lg transition-colors cursor-pointer"
+                         :class="debugMode ? 'bg-warning/10 border border-warning/30' : 'hover:bg-base-300/50'">
+                        <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" 
+                             :class="debugMode ? 'text-warning' : 'text-base-content/40'" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-2.5L13.732 4c-.77-.833-1.964-.833-2.732 0L4.082 16.5c-.77.833.192 2.5 1.732 2.5z" />
+                        </svg>
+                        <span class="text-xs font-medium" :class="debugMode ? 'text-warning' : 'text-base-content/40'">Debug</span>
+                        <input type="checkbox" class="toggle toggle-sm toggle-warning" x-model="debugMode">
+                    </label>
+                </template>
+                
+                {# ─── CONDITIONAL DIVIDER (only shows if both Debug and Export are visible) ─── #}
+                <template x-if="showDebug && showExport">
+                    <div class="divider divider-vertical h-6 before:bg-base-300 after:bg-base-300"></div>
+                </template>
+                
+                {# ─── AUTHOR-ONLY RESTART (starts a new run; the old one stays logged) ─── #}
+                <template x-if="showDebug">
+                    <button type="button" class="btn btn-ghost btn-sm btn-square" @click="restartChat()" title="Reiniciar conversación" aria-label="Reiniciar conversación">
+                        <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" /></svg>
+                    </button>
+                </template>
+                
+                {# ─── AUTHOR-ONLY LINK TO THIS RUN'S TRANSCRIPT ─── #}
+                <template x-if="logUrl">
+                    <a :href="logUrl" target="_blank" rel="noopener" class="btn btn-ghost btn-sm">Ver registro</a>
+                </template>
+
+                {# ─── CONDITIONAL EXPORT BUTTON ─── #}
+                <template x-if="showExport">
+                    <button type="button" class="btn btn-ghost btn-sm btn-square" @click="exportChat()" title="Exportar chat" aria-label="Exportar chat">
+                        <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 10v6m0 0l-3-3m3 3l3-3m2 8H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" /></svg>
+                    </button>
+                </template>
+            </div>
+        </div>
+        {% endblock %}
+
+        {% block chat_notice %}
+        {# ─── Recording notice (projects override with `chat_notice`) ─── #}
+        <p class="px-4 py-2 text-xs text-base-content/70 border-b border-base-300 bg-base-200/50">
+            {{ chat_notice | default('Esta conversación se guarda para fines de investigación. Si tienes dudas, contacta al equipo del estudio.', true) }}
+        </p>
+        {% endblock %}
+        
+        {# ─── Messages Area ─── #}
+        {# Screen readers get whole messages and turn changes here, not every typing tick. #}
+        <div class="sr-only" aria-live="polite" aria-atomic="true" x-text="srAnnouncement"></div>
+
+        <div x-ref="chatMessages" role="log" aria-live="off" aria-label="Conversación" class="flex-1 overflow-y-auto p-4 space-y-4 chat-scroll bg-base-100">
+            
+            {% block chat_empty %}
+            <template x-if="messages.length === 0">
+                <div class="flex flex-col items-center justify-center h-full text-center px-4">
+                    <div class="mb-6">
+                        <p class="text-base-content/70 max-w-md">Preparando la conversación…</p>
+                    </div>
+                </div>
+            </template>
+            {% endblock %}
+            
+            <template x-for="msg in messages" :key="msg.id">
+                <div class="msg-enter">
+                    
+                    {# ─── SYSTEM (Local UI states like Connecting...) ─── #}
+                    <template x-if="msg.type === 'system' && msg.sysType !== 'end'">
+                        <div class="flex justify-center">
+                            <div class="alert py-1.5 px-4 text-xs" :class="{ 'alert-info': msg.sysType === 'info', 'alert-warning': msg.sysType === 'warning', 'alert-error': msg.sysType === 'error' }">
+                                <span x-text="msg.content"></span>
+                            </div>
+                        </div>
+                    </template>
+
+                    {# ─── END OF CONVERSATION (script finished or interrupted) ─── #}
+                    <template x-if="msg.type === 'system' && msg.sysType === 'end'">
+                        <div class="flex flex-col items-center gap-3 pt-6 pb-2 text-center">
+                            <div class="flex items-center gap-3 w-full max-w-sm">
+                                <div class="flex-1 h-px bg-base-300"></div>
+                                <p class="text-sm text-base-content/70" x-text="msg.content"></p>
+                                <div class="flex-1 h-px bg-base-300"></div>
+                            </div>
+                            <button type="button" class="btn btn-sm btn-outline" @click="restartChat()">Volver a empezar</button>
+                        </div>
+                    </template>
+
+                     {# ─── DIVIDER (Name + Optional Message) ─── #}
+                    <template x-if="msg.type === 'divider'">
+                        <div x-show="debugMode" class="my-2" style="display: none;">
+                            <div class="flex items-center gap-3">
+                                <div class="flex-1 h-px bg-warning/30"></div>
+                                <span class="text-xs text-base-content/70 font-mono uppercase tracking-widest flex items-center gap-1.5" x-text="msg.tag || 'debug step'"></span>
+                                <div class="flex-1 h-px bg-warning/30"></div>
+                            </div>
+                            
+                            <div x-show="msg.message" 
+                                 x-transition
+                                 class="text-center text-xs text-base-content/70 mt-1.5 px-4 whitespace-pre-wrap break-words"
+                                 x-html="msg.message">
+                            </div>
+                        </div>
+                    </template>
+
+                    {# ─── TAGS (Flattened & Color-Coded) ─── #}
+                    <template x-if="msg.type === 'tags'">
+                        <div x-show="debugMode" class="px-1 py-1" style="display: none;">
+                            <div class="flex flex-wrap gap-1.5">
+                                <template x-for="tag in msg.tags" :key="tag.key + tag.value">
+                                    <div class="badge badge-ghost badge-sm gap-1 font-mono text-xs"
+                                         :class="tagClass(tag.color)">
+                                        <span class="font-semibold" x-text="tag.key"></span>
+                                        <span aria-hidden="true">=</span>
+                                        <span x-text="tag.value"></span>
+                                    </div>
+                                </template>
+                            </div>
+                        </div>
+                    </template>
+
+                    {% block chat_user_message %}
+                    {# ─── MESSAGE: USER (Right Side) ─── #}
+                    <template x-if="msg.type === 'message' && msg.side === 'user'">
+                        <div class="chat chat-end group">
+                            <div class="chat-header text-xs text-base-content/70 mb-1">
+                                <span x-text="msg.user || 'Tú'"></span>
+                                <time x-text="msg.timestamp"></time>
+                            </div>
+                            {# Notice the cursor class is REMOVED from here #}
+                            <div class="chat-bubble chat-bubble-primary">
+                                <p class="whitespace-pre-wrap" x-text="msg.content"></p>
+                            </div>
+                            <div class="chat-footer opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100 transition-opacity">
+                                <button type="button" class="btn btn-ghost btn-xs" @click="copyMessage(msg.content)" title="Copiar mensaje" aria-label="Copiar mensaje">
+                                    <svg xmlns="http://www.w3.org/2000/svg" class="h-3 w-3" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z" /></svg>
+                                </button>
+                            </div>
+                        </div>
+                    </template>
+                    {% endblock %}
+
+                    {% block chat_bot_message %}
+                    {# ─── MESSAGE: OTHER/BOT (Left Side, renders HTML) ─── #}
+                    <template x-if="msg.type === 'message' && msg.side === 'other'">
+                        <div class="chat chat-start group">
+                            <div class="chat-image avatar placeholder">
+                                <div class="bg-neutral text-neutral-content w-8 rounded-full">
+                                    <span class="text-xs font-bold" x-text="msg.user?.charAt(0).toUpperCase() || '?'"></span>
+                                </div>
+                            </div>
+                            <div class="chat-header text-xs text-base-content/70 mb-1">
+                                <span x-text="msg.user || 'Bot'"></span>
+                                <time x-text="msg.timestamp"></time>
+                            </div>
+                            {# Tap a bubble that's still typing to show it whole #}
+                            <div class="chat-bubble" @click="msg.isAnimating && skipTyping()" :class="msg.isAnimating && 'cursor-pointer'">
+                                <div class="whitespace-pre-wrap break-words"
+                                     x-html="msg.content"
+                                     {# x-html renders after x-init, hence $nextTick #}
+                                     x-init="msg.isAnimating && $nextTick(() => _typeIn($el, msg))"></div>
+                            </div>
+                            <div class="chat-footer opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 [@media(hover:none)]:opacity-100 transition-opacity">
+                                <button type="button" class="btn btn-ghost btn-xs" @click="copyMessage(msg.content)" title="Copiar mensaje" aria-label="Copiar mensaje">
+                                    <svg xmlns="http://www.w3.org/2000/svg" class="h-3 w-3" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z" /></svg>
+                                </button>
+                            </div>
+                        </div>
+                    </template>
+                    {% endblock %}
+                </div>
+            </template>
+        </div>
+
+        {% block chat_input %}
+        {# ─── Input Area ─── #}
+        <div class="border-t border-base-300 p-3 bg-base-200/50 rounded-b-2xl">
+            
+            {# 1. Thinking: a status line above the input. The input stays in place
+               (read-only) so focus and the phone keyboard survive each turn. #}
+            <div x-show="isThinking" class="flex items-center justify-center gap-2 mb-2 pb-2" style="display: none;">
+                <span class="loading loading-dots loading-sm text-primary"></span>
+                <span class="text-sm text-base-content/70 italic">El bot está escribiendo…</span>
+            </div>
+
+            {# 2. Listening/Waiting State (Input is VISIBLE, Banner is SHOWN above it) #}
+            <div x-show="isListening && !isThinking" x-transition class="flex items-center justify-center gap-2 mb-2 pb-2 border-b border-info/20" style="display: none;">
+                <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 text-info motion-safe:animate-pulse" aria-hidden="true" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M11 5.882V19.24a1.76 1.76 0 01-3.417.592l-2.147-6.15M18 13a3 3 0 100-6M5.436 13.683A4.001 4.001 0 017 6h1.832c4.1 0 7.625-1.234 9.168-3v14c-1.543-1.766-5.067-3-9.168-3H7a3.988 3.988 0 01-1.564-.317z" />
+                </svg>
+                <span class="text-sm font-medium text-base-content">Te toca responder</span>
+            </div>
+
+            {# 3. Input row, always visible #}
+            <div class="flex items-end gap-2">
+                <template x-if="emojiPickerEnabled">
+                <div class="dropdown dropdown-top dropdown-end">
+                    <div tabindex="0" role="button" aria-label="Insertar emoji" class="btn btn-ghost btn-circle btn-sm" :class="{ 'btn-primary': showEmojiPicker }">
+                        <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M14.828 14.828a4 4 0 01-5.656 0M9 10h.01M15 10h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>
+                    </div>
+                    <ul tabindex="0" class="dropdown-content z-[1] p-2 shadow-lg bg-base-100 rounded-box w-64 grid grid-cols-6 gap-1" @click.away="showEmojiPicker = false">
+                        <template x-for="emoji in getEmojis()" :key="emoji">
+                            <button type="button" class="btn btn-ghost btn-sm text-xl p-0 w-10 h-10" @click="insertEmoji(emoji)" x-text="emoji"></button>
+                        </template>
+                    </ul>
+                </div>
+                </template>
+                
+                <div class="flex-1 relative">
+                    <textarea x-ref="chatInput" x-model="inputText" @keydown="handleKeyDown($event)" :placeholder="isListening ? 'Escribe tu mensaje…' : 'Espera a que el bot termine…'" aria-label="Tu mensaje" class="chat-input textarea textarea-bordered w-full rounded-xl pr-12 text-base" rows="1" :disabled="!isConnected" :readonly="!isListening" :class="{ 'textarea-primary': inputText.length > 0, 'textarea-info': isListening }"></textarea>
+                </div>
+                
+                <button type="button" class="btn btn-primary btn-circle" @click="sendMessage()" :disabled="!inputText.trim() || !isConnected || !isListening" aria-label="Enviar">
+                    <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 19l9 2-9-18-9 18 9-2zm0 0v-8" /></svg>
+                </button>
+            </div>
+            
+            {# Keyboard hint is meaningless on touch screens. #}
+            <p class="text-center text-xs text-base-content/70 mt-2 [@media(pointer:coarse)]:hidden">Enter para enviar · Shift+Enter para nueva línea</p>
+        </div>
+        {% endblock %}
+    </div>
+</div>

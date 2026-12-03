@@ -21,6 +21,10 @@
                     <span class="loading loading-spinner loading-xs"></span>
                     Importando
                 </span>
+                {% elif project.import_status == 'review' %}
+                <span class="badge badge-info badge-sm pointer-events-none tooltip" data-tip="Un administrador debe revisar los plugins (.py) antes de ejecutarlo">
+                    En revisión
+                </span>
                 {% elif project.import_status == 'error' %}
                 <span class="badge badge-error badge-sm pointer-events-none tooltip" data-tip="{{ project.import_error }}">
                     Error al importar

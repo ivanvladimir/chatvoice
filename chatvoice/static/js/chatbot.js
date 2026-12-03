@@ -5,10 +5,16 @@ document.addEventListener('alpine:init', () => {
         url_ws: url_ws,
         
         // ─── Configurable Options ───
-        roomName: config.roomName || 'Chat Room',
-        showDebug: config.showDebug !== undefined ? config.showDebug : true,
+        roomName: config.roomName || 'Conversación',
+        // Hidden until the server confirms this user may see debug data.
+        showDebug: false,
+        _templateAllowsDebug: config.showDebug !== undefined ? config.showDebug : true,
         showExport: config.showExport !== undefined ? config.showExport : true,
-        enableUserTypingAnimation: config.enableUserTypingAnimation !== undefined ? config.enableUserTypingAnimation : true,
+        // Off when the project disables it or the visitor asks for reduced motion.
+        enableUserTypingAnimation: (config.enableUserTypingAnimation !== undefined ? config.enableUserTypingAnimation : true)
+            && !window.matchMedia('(prefers-reduced-motion: reduce)').matches,
+        emojiPickerEnabled: config.emojiPicker !== undefined ? config.emojiPicker : true,
+        presenceEnabled: config.presence !== undefined ? config.presence : true,
         userTypingSpeed: config.userTypingSpeed || 25, // ms per character
         
         inputText: '',
@@ -16,7 +22,8 @@ document.addEventListener('alpine:init', () => {
         chatWs: null,
         showEmojiPicker: false,
         _isConnecting: false,
-        _typingAnimationFrames: [], // Tracks active typing timeouts
+        _typingTimer: null,
+        _activeTyping: null, // { msg, finish } for the bubble being typed
         _animationQueue: [],
         _isCurrentlyAnimating: false,
         _nextMessageId: 1, // Monotonic counter -- Date.now() collides when several
@@ -26,7 +33,12 @@ document.addEventListener('alpine:init', () => {
                             // vanish when a later message re-renders the list).
         debugMode: false,
         isThinking: false,
-        isListening: false, 
+        isListening: false,
+        logUrl: null,
+        srAnnouncement: '', // text for the screen-reader live region
+        _botSpokeThisTurn: false,       // author-only link to this run's transcript
+        _ended: false,      // script finished or connection lost; no more turns
+        _restarting: false, // suppress the "lost" notice when we close on purpose
 
         init() {
             this.$watch('messages', () => {
@@ -34,7 +46,7 @@ document.addEventListener('alpine:init', () => {
             });
 
             if (!this.url_start || !this.url_ws) {
-                this.addSystemMessage('Error: Chat URLs not configured', 'error');
+                this.addSystemMessage('Este chat no está configurado correctamente.', 'error');
                 return;
             }
 
@@ -52,11 +64,25 @@ document.addEventListener('alpine:init', () => {
         setListening(state) {
             this.isListening = state;
             if (state) {
+                // A bot message this turn already cues the reply; announcing
+                // again would cut that message off mid-read.
+                if (!this._botSpokeThisTurn) this.announce('Te toca responder');
                 this.isThinking = false;
                 this.$nextTick(() => {
                     this.$refs.chatInput?.focus();
                 });
             }
+        },
+
+        announce(text) {
+            // Clear first so repeating the same text is announced again.
+            this.srAnnouncement = '';
+            this.$nextTick(() => { this.srAnnouncement = text; });
+        },
+
+        _plainText(html) {
+            // DOMParser documents are inert: no image loads or handlers run.
+            return new DOMParser().parseFromString(html, 'text/html').body.textContent || '';
         },
 
         // ─── Data Registration ───
@@ -100,75 +126,99 @@ document.addEventListener('alpine:init', () => {
             
             if (side === 'other') {
                 this.setThinking(false);
+                this._botSpokeThisTurn = true;
+                this.announce(`${user || 'Bot'}: ${this._plainText(content)}`);
             }
         },
 
         _startNextAnimation(data) {
             this._isCurrentlyAnimating = true;
-            
-            // 1. Push the raw object into the array (Alpine turns it into a Proxy here)
+            // The full (sanitized) HTML goes in at once; _typeIn() then hides and
+            // re-reveals its text nodes, so tags are never cut mid-way.
             this.messages.push({
-                id: data.id, 
-                type: 'message', 
-                user: data.user, 
-                content: '', 
-                fullContent: data.content,
-                _typeIndex: 0, 
+                id: data.id,
+                type: 'message',
+                user: data.user,
+                content: data.content,
+                fullContent: data.content, // kept for older project templates
+                _typeIndex: 0,
                 isAnimating: true,
                 side: 'other',
                 timestamp: data.timestamp
             });
-            
-            // 2. CRITICAL FIX: Grab the PROXIED version directly from the array!
             const messageObj = this.messages[this.messages.length - 1];
-            
             this.$nextTick(() => this.scrollToBottom());
-            
-            // 3. Pass the Proxy to the animation function
-            this._animateMessage(messageObj);
+            // Project templates without the _typeIn x-init never start the
+            // animation: finish so the queue keeps moving. A timeout, not
+            // $nextTick, so the bubble's own x-init gets to run first.
+            setTimeout(() => {
+                if (messageObj.isAnimating && this._activeTyping?.msg !== messageObj) {
+                    this._finishTyping(messageObj);
+                }
+            }, 100);
         },
 
-        _animateMessage(messageObj) {
-            // Pre-calculate total words once
-            const totalWords = messageObj.fullContent.split(/(\s+)/).length;
-            const speed = this.userTypingSpeed * 3; 
-            
-            const animate = () => {
-                // If we haven't reached the last word yet
-                if (messageObj._typeIndex < totalWords - 1) {
-                    messageObj._typeIndex++; // Just add 1 to the number!
-                    const frameId = setTimeout(animate, speed); 
-                    this._typingAnimationFrames.push(frameId);
-                    this.$nextTick(() => this.scrollToBottom());
-                } else {
-                    // Animation complete. Set final content and clean up.
-                    messageObj.content = messageObj.fullContent;
-                    messageObj.isAnimating = false;
-                    messageObj._typeIndex = 0;
-                    this._typingAnimationFrames = [];
-                    
-                    // Check queue for next message
-                    if (this._animationQueue.length > 0) {
-                        const nextData = this._animationQueue.shift();
-                        this._startNextAnimation(nextData);
-                    } else {
-                        this._isCurrentlyAnimating = false;
-                    }
-                }
+        // Called from the bot bubble: x-init="msg.isAnimating && _typeIn($el, msg)".
+        _typeIn(el, msg) {
+            if (!msg.isAnimating) return;
+            const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+            const parts = []; // [node, words[]]
+            while (walker.nextNode()) {
+                const node = walker.currentNode;
+                parts.push([node, node.nodeValue.split(/(\s+)/)]);
+                node.nodeValue = '';
+            }
+            let p = 0, w = 0;
+            const speed = this.userTypingSpeed * 3;
+            const step = () => {
+                if (p >= parts.length) return this._finishTyping(msg);
+                const [node, words] = parts[p];
+                node.nodeValue += words[w++];
+                if (w >= words.length) { p++; w = 0; }
+                this._typingTimer = setTimeout(step, speed);
+                this.scrollToBottom(false);
             };
-            animate();
+            this._activeTyping = {
+                msg,
+                // Fill every node with its full text: used by skip and cancel.
+                finish: () => parts.forEach(([node, words]) => { node.nodeValue = words.join(''); }),
+            };
+            step();
+        },
+
+        _finishTyping(msg) {
+            clearTimeout(this._typingTimer);
+            if (this._activeTyping?.msg === msg) this._activeTyping.finish();
+            this._activeTyping = null;
+            msg.isAnimating = false;
+            const next = this._animationQueue.shift();
+            if (next) this._startNextAnimation(next);
+            else this._isCurrentlyAnimating = false;
+        },
+
+        // Tap/click on a typing bubble, or Esc: show the rest of the message now.
+        skipTyping() {
+            if (this._activeTyping) this._finishTyping(this._activeTyping.msg);
         },
 
         _cancelTypingAnimations() {
-            this._typingAnimationFrames.forEach(id => clearTimeout(id));
-            this._typingAnimationFrames = [];
-            this.messages.forEach(m => {
-                if (m.isAnimating && m.fullContent) {
-                    m.content = m.fullContent;
-                    m.isAnimating = false;
-                    m._typeIndex = 0; // <-- ADD THIS
-                }
-            });
+            clearTimeout(this._typingTimer);
+            this._activeTyping?.finish();
+            this._activeTyping = null;
+            this.messages.forEach(m => { m.isAnimating = false; });
+        },
+
+        // Literal class names so Tailwind compiles them (template strings it can't see).
+        tagClass(color) {
+            return {
+                primary: 'border-primary/30 bg-primary/10',
+                secondary: 'border-secondary/30 bg-secondary/10',
+                accent: 'border-accent/30 bg-accent/10',
+                info: 'border-info/30 bg-info/10',
+                success: 'border-success/30 bg-success/10',
+                warning: 'border-warning/30 bg-warning/10',
+                error: 'border-error/30 bg-error/10',
+            }[color] || '';
         },
 
         addTags(payload) {
@@ -233,21 +283,32 @@ document.addEventListener('alpine:init', () => {
             if (this._isConnecting) return;
             this._isConnecting = true;
 
-            const jwtToken = localStorage.getItem('accessToken'); 
+            const jwtToken = localStorage.getItem('accessToken');
             if (!jwtToken) {
-                this.addSystemMessage('Error: No authentication token found.', 'error');
+                this._isConnecting = false;
+                this.addSystemMessage('Tu sesión expiró. Vuelve a entrar para continuar.', 'error');
                 return;
             }
 
             try {
-                this.addSystemMessage('Establishing secure session...');
-                
+                this.addSystemMessage('Conectando…');
+
                 const res = await fetch(this.url_start, {
                     method: 'POST',
                     headers: { 'Authorization': `Bearer ${jwtToken}` }
                 });
 
-                if (!res.ok) throw new Error("Failed to establish WebSocket session");
+                const body = await res.json().catch(() => ({}));
+                if (!res.ok) {
+                    if (res.status === 401) throw new Error('Tu sesión expiró. Vuelve a entrar para continuar.');
+                    throw new Error(typeof body.detail === 'string'
+                        ? body.detail
+                        : 'No se pudo iniciar la conversación. Inténtalo de nuevo en un momento.');
+                }
+                // The server decides who may see debug data; the template flag can only hide it further.
+                this.showDebug = this._templateAllowsDebug && !!body.can_debug;
+                if (!this.showDebug) this.debugMode = false;
+                this.logUrl = body.log_url || null;
                 this.connectWebSocket();
 
             } catch (error) {
@@ -257,18 +318,44 @@ document.addEventListener('alpine:init', () => {
             }
         },
 
+        // Starts a fresh run of the script (the previous one stays in the log).
+        restartChat() {
+            this._restarting = true;
+            if (this.chatWs && this.chatWs.readyState <= WebSocket.OPEN) this.chatWs.close();
+            this._cancelTypingAnimations();
+            this._animationQueue = [];
+            this._isCurrentlyAnimating = false;
+            this.messages = [];
+            this._ended = false;
+            this.isListening = false;
+            this.isThinking = false;
+            this.inputText = '';
+            this.startChatSession();
+        },
+
+        _endConversation(lost) {
+            if (this._ended) return;
+            this._ended = true;
+            this.isListening = false;
+            this.setThinking(false);
+            const text = lost ? 'La conversación se interrumpió.' : 'La conversación terminó.';
+            this.addSystemMessage(text, 'end');
+            this.announce(text);
+        },
+
         connectWebSocket() {
             const wsUrl = this.url_ws;
-            this.chatWs = new WebSocket(wsUrl);
+            const ws = new WebSocket(wsUrl);
+            this.chatWs = ws;
+            this._restarting = false;
 
-            this.chatWs.onopen = () => {
+            ws.onopen = () => {
                 this.isConnected = true;
                 this._isConnecting = false;
                 this.setThinking(false);
-                this.addSystemMessage("Connected to chat securely!");
             };
 
-            this.chatWs.onmessage = (event) => {
+            ws.onmessage = (event) => {
                 const data = JSON.parse(event.data);
                 
                 if (data.type === 'message') {
@@ -283,34 +370,33 @@ document.addEventListener('alpine:init', () => {
                 else if (data.type === 'listen') {
                     this.setListening(true);
                 }
+                else if (data.type === 'end') {
+                    this._endConversation(false);
+                }
                 else if (data.type === 'error') {
-                    this.addSystemMessage(data.message, 'error');
+                    this.addSystemMessage('El bot encontró un error y no puede continuar.', 'error');
                     this.setThinking(false);
                 }
             };
 
-            this.chatWs.onclose = (event) => {
+            ws.onclose = () => {
+                // A restart already replaced this socket; its close is expected.
+                if (ws !== this.chatWs || this._restarting) return;
                 this.isConnected = false;
                 this._isConnecting = false;
-                this.setThinking(false);
-                if (event.code === 1008) {
-                    this.addSystemMessage(`Disconnected: ${event.reason}`, 'error');
-                } else {
-                    this.addSystemMessage("Disconnected from server.", 'warning');
-                }
+                this._endConversation(true);
             };
-
-            this.chatWs.onerror = () => {
-                this.addSystemMessage("Error connecting to WebSocket.", 'error');
-                this.setThinking(false);
-            };
+            // onerror is always followed by onclose, which reports the problem.
         },
 
         // ─── Interactions ───
         sendMessage() {
             const text = this.inputText.trim();
-            if (this.chatWs && this.chatWs.readyState === WebSocket.OPEN && text) {
+            // Only answer while the bot is listening; otherwise the text would be
+            // consumed as the answer to the next, not-yet-asked question.
+            if (this.isListening && this.chatWs && this.chatWs.readyState === WebSocket.OPEN && text) {
                 this.setListening(false);
+                this._botSpokeThisTurn = false;
                 this.addMessage('Tú', text, 'user');
                 this.chatWs.send(text);
                 this.inputText = '';
@@ -318,24 +404,28 @@ document.addEventListener('alpine:init', () => {
             }
         },
 
-        scrollToBottom() {
+        scrollToBottom(smooth = true) {
             const container = this.$refs.chatMessages;
-            if (container) container.scrollTo({ top: container.scrollHeight, behavior: 'smooth' });
+            // Instant while typing: a smooth scroll per word piles up animations.
+            if (container) container.scrollTo({ top: container.scrollHeight, behavior: smooth ? 'smooth' : 'auto' });
         },
         
         handleKeyDown(event) {
+            if (event.key === 'Escape') this.skipTyping();
             if (event.key === 'Enter' && !event.shiftKey) {
                 event.preventDefault();
                 this.sendMessage();
             }
         },
        
-        clearChat() { 
+        // Kept for project templates that still show the trash button.
+        clearChat() {
+            if (!confirm('Esto solo oculta los mensajes en tu pantalla. La conversación sigue registrada. ¿Continuar?')) return;
             this._cancelTypingAnimations();
             this._animationQueue = [];       // Empty the waiting line
             this._isCurrentlyAnimating = false; // Reset the lock
-            this.messages = []; 
-            this.addSystemMessage('Chat cleared'); 
+            this.messages = [];
+            this.addSystemMessage('Mensajes ocultos en esta pantalla.');
         },
         
         copyMessage(htmlContent) {
@@ -364,7 +454,7 @@ document.addEventListener('alpine:init', () => {
                     const tempDiv = document.createElement("div");
                     tempDiv.innerHTML = m.content;
                     const cleanText = tempDiv.innerText || tempDiv.textContent;
-                    exportLines.push(`[${m.timestamp}] ${m.user || 'Sistema'}: ${cleanText}`);
+                    exportLines.push(`[${m.timestamp}] ${m.user || 'Bot'}: ${cleanText}`);
                 } 
                 else if (m.type === 'divider' && this.debugMode) {
                     let dividerText = `\n--- [ ${m.tag || 'DEBUG STEP'} ] ---`;

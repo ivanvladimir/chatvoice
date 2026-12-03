@@ -1,7 +1,7 @@
 import csv
 import io
 import math
-import re
+import regex
 import statistics
 from datetime import datetime
 from typing import Annotated, Literal
@@ -284,14 +284,7 @@ async def project_conversation_stats_htmx(
 
     await _check_project_access(db, project, current_user)
 
-    username_regex = username_regex.strip()
-    regex_error: str | None = None
-    pattern: re.Pattern | None = None
-    if username_regex:
-        try:
-            pattern = re.compile(username_regex)
-        except re.error as e:
-            regex_error = str(e)
+    pattern, regex_error = _compile_regex(username_regex.strip())
 
     stats = None
     rows: list[dict] = []
@@ -306,7 +299,7 @@ async def project_conversation_stats_htmx(
         matched = [
             (log, username, name)
             for log, username, name in result.all()
-            if pattern is None or pattern.search(username)
+            if pattern is None or _search(pattern, username)
         ]
 
         turns_by_log: dict[int, list[ConversationTurn]] = {}
@@ -410,18 +403,34 @@ async def project_conversation_stats_htmx(
     )
 
 
-def _compile_regex(regex: str, flags: int = 0) -> tuple[re.Pattern | None, str | None]:
+REGEX_TIMEOUT_SECONDS = 0.2
+
+
+def _compile_regex(
+    pattern: str, flags: int = 0
+) -> tuple[regex.Pattern | None, str | None]:
     """Returns (pattern, error); pattern is None when the regex is empty or invalid."""
-    if not regex:
+    if not pattern:
         return None, None
     try:
-        return re.compile(regex, flags), None
-    except re.error as e:
+        return regex.compile(pattern, flags), None
+    except regex.error as e:
         return None, str(e)
 
 
+def _search(pattern: regex.Pattern, text: str):
+    """Users type these regexes: a catastrophic one (e.g. `(a+)+$`) would block
+    the whole server, so each search gets a time limit and aborts the request."""
+    try:
+        return pattern.search(text, timeout=REGEX_TIMEOUT_SECONDS)
+    except TimeoutError:
+        raise HTTPException(
+            status_code=400, detail="La expresión regular tarda demasiado"
+        )
+
+
 async def _project_conversation_metrics(
-    db: AsyncSession, project_id: int, pattern: re.Pattern | None, min_turns: int
+    db: AsyncSession, project_id: int, pattern: regex.Pattern | None, min_turns: int
 ) -> list[dict]:
     """
     Per-conversation turn count and duration for a project, filtered like the
@@ -450,7 +459,9 @@ async def _project_conversation_metrics(
 
     metrics = []
     for username, log_id, started_at, ended_at, turns, last_turn_at in result.all():
-        if turns < min_turns or (pattern is not None and not pattern.search(username)):
+        if turns < min_turns or (
+            pattern is not None and not _search(pattern, username)
+        ):
             continue
         duration = None
         if turns:
@@ -847,9 +858,9 @@ async def _filtered_conversations(
     username_regex = username_regex.strip()
     pattern, regex_error = _compile_regex(username_regex)
     doc_title_regex = doc_title_regex.strip()
-    title_pattern, title_regex_error = _compile_regex(doc_title_regex, re.IGNORECASE)
+    title_pattern, title_regex_error = _compile_regex(doc_title_regex, regex.IGNORECASE)
     value_regex = value_regex.strip()
-    value_pattern, value_regex_error = _compile_regex(value_regex, re.IGNORECASE)
+    value_pattern, value_regex_error = _compile_regex(value_regex, regex.IGNORECASE)
 
     rows: list[dict] = []
     value_summary = None
@@ -878,7 +889,7 @@ async def _filtered_conversations(
         )
         for log, username, name, turns, user_turns, last_turn_at in result.all():
             if turns < min_turns or (
-                pattern is not None and not pattern.search(username)
+                pattern is not None and not _search(pattern, username)
             ):
                 continue
             duration = None
@@ -913,9 +924,11 @@ async def _filtered_conversations(
             if value_pattern is None or title_regex_error is not None:
                 continue
             for doc in reversed(row["documents"]):
-                if title_pattern is not None and not title_pattern.search(doc["title"]):
+                if title_pattern is not None and not _search(
+                    title_pattern, doc["title"]
+                ):
                     continue
-                match = value_pattern.search(doc["content"])
+                match = _search(value_pattern, doc["content"])
                 if match:
                     value = (
                         match.group(1) if match.groups() else match.group(0)

@@ -1,5 +1,5 @@
 import tomllib
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import jinja2
@@ -34,6 +34,9 @@ class RuntimeContext:
     templates_front: Jinja2Templates
     templates_api: Jinja2Templates
     default: bool
+    # `[chat]` in the project's config.toml: chat-page switches such as
+    # typing_animation, emoji_picker, presence, room_name, notice.
+    chat: dict = field(default_factory=dict)
 
 
 default_runtime_context = RuntimeContext(
@@ -64,13 +67,23 @@ def _build_jinja(username: Path, project_name: str) -> RuntimeContext:
         return RuntimeContext(
             root=directory,
             content_dir=directory / data.get("content_dir", settings.CONTENT_DIR_PATH),
+            # Project templates first, core as fallback: a project overrides only
+            # the files (or blocks) it customizes instead of copying everything.
             templates_front=_sandboxed_templates(
-                directory / data.get("templates_front", settings.TEMPLATES_FRONT_PATH)
+                [
+                    directory
+                    / data.get("templates_front", settings.TEMPLATES_FRONT_PATH),
+                    settings.TEMPLATES_FRONT_PATH,
+                ]
             ),
             templates_api=_sandboxed_templates(
-                directory / data.get("templates_api", settings.TEMPLATES_API_PATH)
+                [
+                    directory / data.get("templates_api", settings.TEMPLATES_API_PATH),
+                    settings.TEMPLATES_API_PATH,
+                ]
             ),
             default=False,
+            chat=data.get("chat", {}),
         )
     else:
         return default_runtime_context

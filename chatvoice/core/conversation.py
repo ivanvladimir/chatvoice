@@ -1,5 +1,4 @@
 import os
-import sys
 
 import yaml
 from sqlalchemy import select
@@ -48,9 +47,7 @@ class Conversation:
             try:
                 definition = yaml.safe_load(stream)
             except yaml.YAMLError as exc:
-                self.console.print(exc)
-                log.error(f"Error while reading: {filename}")
-                sys.exit()
+                raise ValueError(f"Invalid YAML in {filename}: {exc}") from exc
 
         slots = definition.get("slots", {})
         slots.update(slots_)
@@ -89,12 +86,8 @@ class Conversation:
                         if k in self.templates:
                             log.error(f"Template {k} already defined")
                     self.templates.update(template_)
-                except yaml.YAMLError:
-                    log.error(
-                        f"Error while reading: {template}, definitions being ignored"
-                    )
-                    log.error(exec)
-                    sys.exit()
+                except yaml.YAMLError as exc:
+                    raise ValueError(f"Invalid YAML in {template}: {exc}") from exc
 
     def load_prompts(self, prompts={}, path="resources"):
         for prompts_ in prompts:
@@ -107,13 +100,11 @@ class Conversation:
                             log.error(f"Prompt {k} already defined")
                     self.prompts.update(prompts_)
                 except yaml.YAMLError as exc:
-                    log.error(
-                        f"Error while reading: {prompts}, definitions being ignored [{exc}]"
-                    )
-                    log.error(exec)
-                    sys.exit()
+                    raise ValueError(f"Invalid YAML in {prompts_}: {exc}") from exc
 
     def load_plugins(self, plugins_: dict):
+        # NOT a sandbox: limited __builtins__ is trivially escapable. Plugins
+        # are trusted server code: git-imported .py files wait for `review-plugins`.
         safe_builtins = {
             "print": print,
             "len": len,
@@ -126,8 +117,12 @@ class Conversation:
 
         restricted_globals = {"__builtins__": safe_builtins}
         restricted_locals = self._restricted_locals
+        plugins_dir = os.path.realpath(os.path.join(self.project_pathname, "plugins"))
         for filename in plugins_:
-            plugin_path = os.path.join(self.project_pathname, "plugins", filename)
+            plugin_path = os.path.realpath(os.path.join(plugins_dir, filename))
+            # Else "../../other/project/plugins/x.py" loads unreviewed code.
+            if os.path.commonpath([plugins_dir, plugin_path]) != plugins_dir:
+                raise ValueError(f"Plugin outside {plugins_dir}: {filename}")
             with open(plugin_path, "r") as f:
                 code = f.read()
             compiled_code = compile(code, plugin_path, "exec")
@@ -171,5 +166,5 @@ class Conversation:
                 )
 
     def load_settings(self, settings_: dict):
-        self.settings = {"_name_user": "USER", "_name_system": "SYSTEM"}
+        self.settings = {"_name_user": "USER", "_name_system": "Bot"}
         self.settings.update(settings_)
