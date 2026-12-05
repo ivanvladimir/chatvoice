@@ -62,14 +62,16 @@ class Conversation:
             except yaml.YAMLError as exc:
                 raise ValueError(f"Invalid YAML in {filename}: {exc}") from exc
 
-        slots = definition.get("slots", {})
-        slots.update(slots_)
-        slots.update({"_settings": settings_})
-        self.load_slots(slots, filename.endswith("main.yaml"))
-
         settings = definition.get("settings", {})
         settings.update(settings_)
         self.load_settings(settings)
+
+        slots = definition.get("slots", {})
+        slots.update(slots_)
+        # The merged settings (defaults < main.yaml < caller), so templates can
+        # read e.g. `_settings['_name_system']` on every transport.
+        slots.update({"_settings": self.settings})
+        self.load_slots(slots, filename.endswith("main.yaml"))
 
         self.commands = list(definition.get("script", {}))
         # Runs once, in the background, after the session ends (see
@@ -85,8 +87,38 @@ class Conversation:
         self.load_conversations(
             definition.get("conversations", {}), settings=self.settings
         )
+        self.check_script(filename)
 
         log.info(f"Finishing loading conversation from: {filename}")
+
+    def check_script(self, filename: str) -> None:
+        """Parse every line now, so a typo fails when the bot loads with its
+        location, not mid-chat when a participant reaches it."""
+        from .commands import COMMANDS  # commands imports this module
+        from .parser import parse_line, parse_structured_command
+
+        sections = {"script": self.commands, "cleanup": self.cleanup}
+        sections.update(
+            {f"strategies.{k}": v or [] for k, v in self.strategies.items()}
+        )
+        errors = []
+        for section, lines in sections.items():
+            for i, line in enumerate(lines, 1):
+                try:
+                    chain = (
+                        parse_structured_command(line)
+                        if isinstance(line, dict)
+                        else parse_line(str(line))
+                    )
+                    for c in chain.commands:
+                        if not c.name.startswith(".") and c.name not in COMMANDS:
+                            raise ValueError(f"Unknown command {c.name!r}")
+                except ValueError as e:
+                    errors.append(f"{section} line {i} ({line!r}): {e}")
+        if errors:
+            raise ValueError(
+                f"Errors in {os.path.basename(filename)}:\n" + "\n".join(errors)
+            )
 
     def load_templates(self, templates={}, path="resources"):
         for template in templates:

@@ -6,6 +6,7 @@ readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
     "aiosqlite>=0.22.1",
+    "alembic>=1.18.4",
     "bcrypt>=5.0.0",
     "cyclopts>=4.10.1",
     "fastapi>=0.135.2",
@@ -32,7 +33,6 @@ dependencies = [
 
 [dependency-groups]
 dev = [
-    "alembic>=1.18.4",
     "mypy>=1.19.1",
     "pytest>=9.0.2",
     "ruff>=0.15.8",

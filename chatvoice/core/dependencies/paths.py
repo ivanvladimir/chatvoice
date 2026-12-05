@@ -17,8 +17,13 @@ def _sandboxed_templates(
     """Build a Jinja2Templates backed by a SandboxedEnvironment.
 
     Project directories (templates_front/templates_api) are writable by
-    editor-role users via the project file editor, so their templates must
-    be treated as untrusted template source, not just untrusted data.
+    editor-role users via the project file editor. The sandbox keeps their
+    Jinja from running code on the *server*.
+
+    In the *browser* editors are trusted: their HTML runs as whoever opens the
+    bot (Alpine/htmx evaluate attributes like x-init/hx-on, so a CSP header
+    can't stop it) and can read the login token in localStorage. Only give the
+    editor role to people you'd trust with visitors' accounts.
     """
     env = SandboxedEnvironment(
         loader=jinja2.FileSystemLoader(directory),

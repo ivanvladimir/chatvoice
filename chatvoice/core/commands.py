@@ -478,7 +478,12 @@ def cmd_say(
         )
 
     if len(args) == 0 and context["is_continuation"]:
-        texts = context["prev_status"]["value"]
+        # A failed command (e.g. `llm` with no client) has no value: say nothing.
+        texts = context["prev_status"].get("value")
+        if texts is None:
+            log.warning(f"say: piped command gave no value: {context['prev_status']}")
+        elif not isinstance(texts, list):
+            texts = [texts]  # a plugin's plain string, not one message per char
     elif len(args) == 1:
         key = args[0]
         if key in context["templates"]:
@@ -1135,3 +1140,24 @@ def resolve_template(
     except (NameNotDefined, InvalidExpression, KeyError, SyntaxError) as e:
         log.error(f"Failed to resolve template {name}: {e}")
         return [f"[Error resolving template {name}]"]
+
+
+# Every script command, by name. `.name` is shorthand for `exec name`.
+COMMANDS = {
+    "say": cmd_say,
+    "listen": cmd_listen,
+    "set": cmd_set,
+    "solve": cmd_solve,
+    "tag": cmd_tag,
+    "return": cmd_return,
+    "llm": cmd_llm,
+    "llm_extract": cmd_llm_extract,
+    "exec": cmd_exec,
+    "remember": cmd_remember,
+    "info": cmd_info,
+    "sleep": cmd_sleep,
+    "save_document": cmd_save_document,
+    "tag_conversation": cmd_tag_conversation,
+    "list_documents": cmd_list_documents,
+    "load_document": cmd_load_document,
+}

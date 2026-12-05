@@ -308,3 +308,188 @@ def test_file_list_shows_config_toml(tmp_path):
         "u", "p", tmp_path, allowed_extensions=ALLOWED_EXTENSIONS
     )
     assert sorted(f["name"] for f in files) == ["config.toml", "main.yaml"]
+
+
+def test_settings_slot_has_merged_defaults(tmp_path):
+    (tmp_path / "main.yaml").write_text("script: []\nsettings: {color: red}\n")
+    slots = Conversation(str(tmp_path), user_id=1, settings={"x": 1}).slots
+    assert slots["_settings"]["_name_system"] == "Bot"  # default
+    assert slots["_settings"]["color"] == "red"  # main.yaml
+    assert slots["_settings"]["x"] == 1  # caller
+
+
+def test_say_after_failed_pipe_says_nothing_and_wraps_strings():
+    from chatvoice.core.commands import cmd_say
+
+    def run(prev_status):
+        ctx = {"is_continuation": True, "prev_status": prev_status, "templates": {}}
+        gen = cmd_say([], ctx, ExpressionEvaluator({}, {}), None)
+        return next(gen)["args"]
+
+    assert run({"command": "llm", "ok": False, "error": "no client"}) is None
+    assert run({"command": "exec", "value": "hola", "ok": True}) == ["hola"]
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        'say "unclosed',
+        "if then say x",
+        "while x > then say y",
+        "if a == b or then say c",
+        "if not then say x",
+        "sayy hola",
+    ],
+)
+def test_broken_script_line_fails_at_load(tmp_path, line):
+    import yaml
+
+    (tmp_path / "main.yaml").write_text(
+        yaml.safe_dump({"script": ["say ok"], "strategies": {"s": [line]}})
+    )
+    with pytest.raises(ValueError, match="strategies.s line 1"):
+        Conversation(str(tmp_path), user_id=1)
+
+
+def test_regex_budget_is_shared_per_request(monkeypatch):
+    import asyncio
+
+    import regex
+    from fastapi import HTTPException
+
+    from chatvoice.api.v1 import conversations as conv
+
+    monkeypatch.setattr(conv, "REGEX_BUDGET_SECONDS", 0.3)
+    slow = regex.compile(r"(a|aa)+$")  # times out in the `regex` library
+    text = "a" * 40 + "b"
+
+    async def request():  # one task == one request
+        for _ in range(10):
+            conv._search(slow, text)
+
+    start = conv.time.monotonic()
+    with pytest.raises(HTTPException):
+        asyncio.run(request())
+    assert conv.time.monotonic() - start < 0.6  # not 10 x 0.2 s
+
+    async def fresh():  # the next request gets its own budget
+        return conv._search(regex.compile("a"), "a")
+
+    assert asyncio.run(fresh())
+
+
+def test_csv_quotes_formulas_but_not_numbers():
+    from chatvoice.api.v1.conversations import _csv_safe
+
+    assert _csv_safe('=HYPERLINK("x")') == '\'=HYPERLINK("x")'
+    assert _csv_safe("@SUM(A1)") == "'@SUM(A1)"
+    assert _csv_safe("-3.5") == "-3.5"
+    assert _csv_safe("hola") == "hola"
+
+
+def test_empty_database_is_built_and_stamped_at_head(tmp_path):
+    from alembic.config import Config
+    from alembic.runtime.migration import MigrationContext
+    from alembic.script import ScriptDirectory
+    from sqlalchemy import create_engine, inspect
+
+    from chatvoice.core.db.database_sync import ALEMBIC_INI, create_schema
+
+    engine = create_engine(f"sqlite:///{tmp_path / 'fresh.db'}")
+    with engine.begin() as conn:
+        create_schema(conn)
+    with engine.connect() as conn:
+        head = ScriptDirectory.from_config(Config(str(ALEMBIC_INI))).get_current_head()
+        assert MigrationContext.configure(conn).get_current_revision() == head
+        assert {"users", "kb", "token_blacklist"} <= set(
+            inspect(conn).get_table_names()
+        )
+
+
+def test_memory_writes_from_many_threads_keep_every_key():
+    import threading
+
+    import uuid6
+    from sqlalchemy import insert, select
+
+    from chatvoice.core.db.database_sync import get_db_ctx
+    from chatvoice.models import KB, User
+    from chatvoice.store.sql_store import SqlAlchemyMemoryStore
+
+    with get_db_ctx() as db:
+        user_id = db.execute(
+            insert(User)
+            .values(
+                name="T",
+                username="threads",
+                email="t@x.org",
+                hashed_password="x",
+                uuid=uuid6.uuid7(),
+            )
+            .returning(User.id)
+        ).scalar_one()
+
+    store = SqlAlchemyMemoryStore()
+
+    def work(t):
+        for i in range(10):
+            store.remember(user_id, "threads/bot", f"k{t}_{i}", i)
+
+    threads = [threading.Thread(target=work, args=(t,)) for t in range(6)]
+    [t.start() for t in threads]
+    [t.join() for t in threads]
+    with get_db_ctx() as db:
+        payload = db.execute(
+            select(KB.payload).filter_by(user_id=user_id, project_path="threads/bot")
+        ).scalar_one()
+    assert len(payload) == 60
+
+
+def test_finished_sessions_are_forgotten_but_not_stopped():
+    from types import SimpleNamespace
+
+    from chatvoice.sessions.manager import SessionManager
+
+    def finished_bot():  # an interpreter whose script ends at once
+        return SimpleNamespace(
+            name="bot",
+            run=lambda callback: iter(()),
+            run_cleanup=lambda: None,
+            conversation_log_id=None,
+            conversation_store=SimpleNamespace(close=lambda log_id: None),
+        )
+
+    manager = SessionManager()
+    done = manager.create_replacing(1, "bot", finished_bot(), session_id="done")
+    done._thread.join(timeout=2)
+    assert not done._thread.is_alive()
+
+    manager.create_replacing(2, "bot", finished_bot(), session_id="new")
+    assert manager.get("done") is None  # forgotten...
+    assert not done._stop_event.is_set()  # ...but its socket still sends "end"
+
+
+def test_logout_drops_expired_blacklist_rows():
+    import asyncio
+    from datetime import UTC, datetime, timedelta
+
+    from sqlalchemy import func, insert, select
+
+    from chatvoice.core.db.database import local_session
+    from chatvoice.core.db.token_blacklist import TokenBlacklist
+    from chatvoice.core.security import blacklist_token, create_access_token
+
+    async def run():
+        async with local_session() as db:
+            old = datetime.now(UTC).replace(tzinfo=None) - timedelta(days=1)
+            await db.execute(
+                insert(TokenBlacklist).values(token="expired-x", expires_at=old)
+            )
+            await db.commit()
+            await blacklist_token(await create_access_token({"sub": "ana"}), db)
+            left = await db.scalar(
+                select(func.count()).where(TokenBlacklist.token == "expired-x")
+            )
+            assert left == 0
+
+    asyncio.run(run())

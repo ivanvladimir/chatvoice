@@ -70,6 +70,9 @@ templates = Jinja2Templates(directory="chatvoice/api/templates")
 
 ALLOWED_EXTENSIONS = {".yaml", ".yml", ".html", ".md", ".txt", ".toml"}
 README_FILENAMES = ("README.md", "readme.md", "Readme.md", "README")
+# Project files are scripts and text; matches Starlette's 1 MB cap on the
+# editor's save form, so an upload can't hold more than the editor can save.
+MAX_UPLOAD_BYTES = 1024 * 1024
 
 
 # ─── PYDANTIC MODEL FOR CREATE FILE ───
@@ -214,7 +217,10 @@ async def upload_files(
             continue
 
         try:
-            content = await file.read()  # Async read
+            content = await file.read(MAX_UPLOAD_BYTES + 1)
+            if len(content) > MAX_UPLOAD_BYTES:
+                skipped.append(f"{filename} (más de 1 MB)")
+                continue
             await asyncio.to_thread(dest.write_bytes, content)  # Sync write offloaded
             uploaded += 1
         except Exception as e:

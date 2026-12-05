@@ -1,3 +1,4 @@
+import asyncio
 from datetime import timedelta
 from typing import Annotated, Optional
 
@@ -227,10 +228,14 @@ async def logout(
     response: Response,
     db: Annotated[AsyncSession, Depends(async_get_db)],
 ) -> MessageResponse:
-    """Logout: revoke the refresh token, so a copied cookie stops working too."""
+    """Logout: revoke the refresh token (cookie) and the access token (header),
+    so copies of either stop working too."""
     refresh_token = request.cookies.get("refresh_token")
     if refresh_token:
         await blacklist_token(refresh_token, db)
+    scheme, _, access_token = request.headers.get("authorization", "").partition(" ")
+    if scheme.lower() == "bearer" and access_token:
+        await blacklist_token(access_token, db)
     clear_refresh_cookie(response)
     return MessageResponse(message="Sesión cerrada exitosamente.")
 
@@ -323,8 +328,8 @@ async def _register_user(
 
     # Create user
     user_internal_dict = user.model_dump()
-    user_internal_dict["hashed_password"] = get_password_hash(
-        password=user_internal_dict.pop("password")
+    user_internal_dict["hashed_password"] = await asyncio.to_thread(
+        get_password_hash, user_internal_dict.pop("password")
     )
     user_internal = UserCreateInternal(**user_internal_dict)
 
@@ -547,7 +552,11 @@ async def reset_password(
 
     updated_user = await crud_users.update(
         db=db,
-        object={"hashed_password": get_password_hash(password=data.new_password)},
+        object={
+            "hashed_password": await asyncio.to_thread(
+                get_password_hash, data.new_password
+            )
+        },
         id=user_read.id,
         schema_to_select=UserRead,
         return_as_model=True,

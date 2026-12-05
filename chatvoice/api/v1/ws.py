@@ -108,14 +108,22 @@ async def establish_ws_session(
 
     # 2. Create new session
     # Reads files and queries the DB synchronously: keep it off the event loop.
-    interpreter = await asyncio.to_thread(
-        Interpreter,
-        script_path,
-        user_id=user_id,
-        settings={},
-        llm_client=request.app.state.llm_client,
-        conversation_log_id=conversation_log["id"] if conversation_log else None,
-    )
+    try:
+        interpreter = await asyncio.to_thread(
+            Interpreter,
+            script_path,
+            user_id=user_id,
+            settings={},
+            llm_client=request.app.state.llm_client,
+            conversation_log_id=conversation_log["id"] if conversation_log else None,
+        )
+    except ValueError as e:
+        # Bad YAML or script lines (Conversation.check_script): the chat page
+        # shows `detail`, so the author sees which line to fix. No run
+        # happened, so don't leave an empty conversation in the stats.
+        if conversation_log:
+            await crud_conversation_logs.db_delete(db, id=conversation_log["id"])
+        raise HTTPException(status_code=422, detail=str(e))
 
     # Atomically replaces any existing session for this user+script -- see
     # SessionManager.create_replacing for why this can't be a separate

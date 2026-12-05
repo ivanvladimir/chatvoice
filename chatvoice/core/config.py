@@ -99,11 +99,6 @@ class CORSSettings(BaseSettings):
     CORS_HEADERS: list[str] = ["*"]
 
 
-class DefaultRateLimitSettings(BaseSettings):
-    DEFAULT_RATE_LIMIT_LIMIT: int = 10
-    DEFAULT_RATE_LIMIT_PERIOD: int = 3600
-
-
 class ClientSideCacheSettings(BaseSettings):
     CLIENT_CACHE_MAX_AGE: int = 60
 
@@ -148,7 +143,6 @@ class Settings(
     AdminSettings,
     EnvironmentSettings,
     CORSSettings,
-    DefaultRateLimitSettings,
     ClientSideCacheSettings,
     BaseSettings,
     LLMSettings,

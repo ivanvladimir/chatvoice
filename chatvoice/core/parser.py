@@ -174,15 +174,19 @@ def _parse_clause(text: str) -> Clause:
     negate = text.lower().startswith("not ")
     if negate:
         text = text[4:].lstrip()
+    if not text or text.lower() == "not":
+        raise ValueError("Empty condition")
 
     match = _OP_RE.search(text)
     if match:
         op = match.group()
         left = text[: match.start()].strip()
         right = text[match.end() :].strip()
+        if not left or not right:
+            raise ValueError(f"Operator {op!r} needs a value on both sides: {text!r}")
         return Clause(left=left, negate=negate, op=op, right=right)
 
-    return Clause(left=text.strip(), negate=negate)
+    return Clause(left=text, negate=negate)
 
 
 def _parse_condition(text: str) -> Condition:

@@ -476,7 +476,9 @@
                     try {
                         await fetch('{{ url_for("logout") }}', {
                             method: 'POST',
-                            credentials: 'same-origin'
+                            credentials: 'same-origin',
+                            // Sent so the server revokes the access token too.
+                            headers: this.accessToken ? { 'Authorization': `Bearer ${this.accessToken}` } : {}
                         });
                     } catch (e) {
                         console.error('Logout failed:', e);

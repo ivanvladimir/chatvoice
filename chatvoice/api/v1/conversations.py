@@ -3,6 +3,8 @@ import io
 import math
 import regex
 import statistics
+import time
+from contextvars import ContextVar
 from datetime import datetime
 from typing import Annotated, Literal
 from uuid import UUID, uuid4
@@ -404,6 +406,12 @@ async def project_conversation_stats_htmx(
 
 
 REGEX_TIMEOUT_SECONDS = 0.2
+# All searches of one request share this budget: they run on the event loop,
+# so many 0.2 s searches would otherwise freeze every chat for minutes.
+# shortcut: caps the freeze at ~1 s per request; move filtering to a thread
+# (asyncio.to_thread) if stats need longer budgets.
+REGEX_BUDGET_SECONDS = 1.0
+_regex_deadline: ContextVar[float | None] = ContextVar("regex_deadline", default=None)
 
 
 def _compile_regex(
@@ -421,8 +429,15 @@ def _compile_regex(
 def _search(pattern: regex.Pattern, text: str):
     """Users type these regexes: a catastrophic one (e.g. `(a+)+$`) would block
     the whole server, so each search gets a time limit and aborts the request."""
+    deadline = _regex_deadline.get()
+    if deadline is None:  # first search of this request (each request is its own task)
+        deadline = time.monotonic() + REGEX_BUDGET_SECONDS
+        _regex_deadline.set(deadline)
+    remaining = deadline - time.monotonic()
     try:
-        return pattern.search(text, timeout=REGEX_TIMEOUT_SECONDS)
+        if remaining <= 0:
+            raise TimeoutError
+        return pattern.search(text, timeout=min(REGEX_TIMEOUT_SECONDS, remaining))
     except TimeoutError:
         raise HTTPException(
             status_code=400, detail="La expresión regular tarda demasiado"
@@ -1051,11 +1066,22 @@ def _cell_text(value) -> str:
     return str(value)
 
 
+def _csv_safe(text: str) -> str:
+    """Excel runs cells starting with = + - @ as formulas; document text and
+    tags can come from participants or the LLM, so quote those (not numbers)."""
+    if text[:1] in ("=", "+", "-", "@", "\t", "\r"):
+        try:
+            float(text)
+        except ValueError:
+            return "'" + text
+    return text
+
+
 def _export_csv(rows: list[list]) -> bytes:
     buffer = io.StringIO()
     writer = csv.writer(buffer)
     writer.writerow(EXPORT_HEADERS)
-    writer.writerows([_cell_text(v) for v in row] for row in rows)
+    writer.writerows([_csv_safe(_cell_text(v)) for v in row] for row in rows)
     # BOM so Excel opens accented characters correctly
     return buffer.getvalue().encode("utf-8-sig")
 

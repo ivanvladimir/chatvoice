@@ -1,3 +1,5 @@
+import asyncio
+
 from sqlalchemy import or_, select
 from starlette.requests import Request
 from starlette_admin.auth import AdminUser, AuthProvider, LoginFailed
@@ -38,7 +40,9 @@ class AdminAuthProvider(AuthProvider):
     ) -> None:
         username = username.strip()
         user = await _find_admin(or_(User.username == username, User.email == username))
-        if user is None or not verify_password(password, user.hashed_password):
+        if user is None or not await asyncio.to_thread(
+            verify_password, password, user.hashed_password
+        ):
             raise LoginFailed(
                 "Usuario o contraseña inválidos, o la cuenta no es administradora."
             )

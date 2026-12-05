@@ -1,3 +1,4 @@
+import asyncio
 from datetime import UTC, datetime, timedelta
 from enum import Enum
 from typing import Any, Literal
@@ -6,11 +7,13 @@ import bcrypt
 from fastapi.security import OAuth2PasswordBearer
 from jose import JWTError, jwt
 from pydantic import SecretStr
+from sqlalchemy import delete
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..crud.users import crud_users
 from .config import settings
 from .db.crud_token_blacklist import crud_token_blacklist
+from .db.token_blacklist import TokenBlacklist
 from .schemas import TokenBlacklistCreate, TokenData
 
 # =============================================================================
@@ -69,7 +72,10 @@ async def authenticate_user(
             db=db, username=username_or_email, is_deleted=False, is_verified=True
         )
 
-    if not db_user or not verify_password(password, db_user["hashed_password"]):
+    # bcrypt takes ~0.25 s and releases the GIL: a thread keeps chats running.
+    if not db_user or not await asyncio.to_thread(
+        verify_password, password, db_user["hashed_password"]
+    ):
         return None
     return db_user
 
@@ -177,12 +183,19 @@ async def blacklist_token(token: str, db: AsyncSession) -> None:
         )
     except JWTError:
         return  # forged or expired: nothing to revoke
+    # Naive UTC both ways: SQLite drops the timezone when storing.
+    now = datetime.now(UTC).replace(tzinfo=None)
+    # Expired tokens fail jwt.decode anyway: drop their rows so the table
+    # only holds what can still be used.
+    await db.execute(delete(TokenBlacklist).where(TokenBlacklist.expires_at < now))
     if await crud_token_blacklist.exists(db, token=token):
+        await db.commit()
         return
     await crud_token_blacklist.create(
         db,
         object=TokenBlacklistCreate(
-            token=token, expires_at=datetime.fromtimestamp(payload["exp"], UTC)
+            token=token,
+            expires_at=datetime.fromtimestamp(payload["exp"], UTC).replace(tzinfo=None),
         ),
     )
 

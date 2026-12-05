@@ -59,12 +59,18 @@ class SessionManager:
             stale_ids = [
                 sid
                 for sid, s in self._sessions.items()
-                if s.user_id == user_id
-                and s.interpreter_name == script_name
-                # Also drop finished/idle-stopped sessions nobody looked up again.
-                or (s._thread is not None and not s._thread.is_alive())
+                if s.user_id == user_id and s.interpreter_name == script_name
             ]
             stale_sessions = [self._sessions.pop(sid) for sid in stale_ids]
+            # Forget finished/idle-stopped sessions too, but don't stop() them:
+            # their socket may still be sending the last messages and "end".
+            finished_ids = [
+                sid
+                for sid, s in self._sessions.items()
+                if s._thread is not None and not s._thread.is_alive()
+            ]
+            for sid in finished_ids:
+                del self._sessions[sid]
             self._sessions[session_id] = session
 
         if stale_sessions:

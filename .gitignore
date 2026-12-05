@@ -101,6 +101,8 @@ crudadmin_data/
 
 # Also exclude database journals
 *.db-journal
+*.db-wal
+*.db-shm
 *.sqlite3-journal
 
 

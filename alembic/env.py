@@ -6,6 +6,7 @@ import chatvoice.models  # noqa: F401  (registers models on Base.metadata)
 from alembic import context
 from chatvoice.core.config import settings
 from chatvoice.core.db import Base
+from chatvoice.core.db.database_sync import create_schema
 
 # this is the Alembic Config object, which provides
 # access to the values within the .ini file in use.
@@ -70,6 +71,10 @@ def run_migrations_online() -> None:
     )
 
     with connectable.connect() as connection:
+        # Empty DB: build it from the models and stamp head (the oldest
+        # migrations can't start from nothing); the run below is then a no-op.
+        with connection.begin():
+            create_schema(connection, only_if_empty=True)
         context.configure(connection=connection, target_metadata=target_metadata)
 
         with context.begin_transaction():

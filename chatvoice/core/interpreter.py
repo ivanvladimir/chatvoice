@@ -4,24 +4,9 @@ from typing import Any, Dict, Generator, List, Optional, Union
 from ..store.conversation_store import ConversationLogStore
 from ..store.sql_store import SqlAlchemyMemoryStore
 from .commands import (
+    COMMANDS,
     CommandError,  # Import from commands to avoid duplication
     ExecutionState,
-    cmd_exec,
-    cmd_info,
-    cmd_list_documents,
-    cmd_listen,
-    cmd_llm,
-    cmd_llm_extract,
-    cmd_load_document,
-    cmd_remember,
-    cmd_return,
-    cmd_save_document,
-    cmd_say,
-    cmd_set,
-    cmd_sleep,
-    cmd_solve,
-    cmd_tag,
-    cmd_tag_conversation,
 )
 from .conversation import Conversation
 from .expresion_evaluator import ExpressionEvaluator
@@ -128,24 +113,7 @@ class Interpreter:
             "conversation_store": self.conversation_store,
         }
 
-        self.command_registry = {
-            "say": cmd_say,
-            "listen": cmd_listen,
-            "set": cmd_set,
-            "solve": cmd_solve,
-            "tag": cmd_tag,
-            "return": cmd_return,
-            "llm": cmd_llm,
-            "llm_extract": cmd_llm_extract,
-            "exec": cmd_exec,
-            "remember": cmd_remember,
-            "info": cmd_info,
-            "sleep": cmd_sleep,
-            "save_document": cmd_save_document,
-            "tag_conversation": cmd_tag_conversation,
-            "list_documents": cmd_list_documents,
-            "load_document": cmd_load_document,
-        }
+        self.command_registry = dict(COMMANDS)
 
     def run(
         self, callback: callable, state: Optional[Dict[str, Any]] = None
