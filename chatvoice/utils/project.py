@@ -3,9 +3,7 @@ import shutil
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from ..core.config import get_settings
-
-ALLOWED_EXTENSIONS = {".yaml", ".yml", ".html", ".md", ".txt"}
+from ..core.config import APP_ROOT, get_settings
 
 # Hosts allowed for the "import from Git" feature. Kept narrow on purpose:
 # self-hosted git servers or arbitrary schemes (file://, ssh://, git@...)
@@ -15,6 +13,8 @@ ALLOWED_GIT_HOSTS = {"github.com", "www.github.com", "gitlab.com", "www.gitlab.c
 GIT_CLONE_TIMEOUT_SECONDS = 90
 
 settings = get_settings()
+# Where bots run from (see core/dependencies/paths.py): files must land here too.
+CONVERSATIONS_DIR = settings.resolved_conversation_dir()
 
 
 class GitImportError(Exception):
@@ -55,7 +55,7 @@ async def clone_project_directory(
     username: str,
     project_name: str,
     git_url: str,
-    base_path: str | Path = "conversations",
+    base_path: str | Path = CONVERSATIONS_DIR,
 ) -> Path:
     """
     Clone git_url into base_path/username/project_name.
@@ -156,7 +156,7 @@ def review_plugins() -> None:
             return
 
         for project, username in rows:
-            project_dir = Path("conversations") / username / project.project_name
+            project_dir = CONVERSATIONS_DIR / username / project.project_name
             print(
                 f"\n[bold]Project: {username}/{project.project_name}[/]  ({project.source_url})"
             )
@@ -178,8 +178,8 @@ def review_plugins() -> None:
 def create_project_directory(
     username: str,
     project_name: str,
-    template_dir: str | Path = "conversations/hello_name",
-    base_path: str | Path = "conversations",
+    template_dir: str | Path = APP_ROOT.parent / "conversations" / "hello_world",
+    base_path: str | Path = CONVERSATIONS_DIR,
 ) -> Path:
     """
     Create a project directory at base_path/username/project_name and populate
@@ -219,7 +219,7 @@ def create_project_directory(
 def project_directory_exists(
     username: str,
     project_name: str,
-    base_path: str | Path = "conversations",
+    base_path: str | Path = CONVERSATIONS_DIR,
 ) -> bool:
     """
     Check whether the project directory for a given username/project_name exists.
@@ -239,9 +239,9 @@ def project_directory_exists(
 def list_project_files(
     username: str,
     project_name: str,
-    base_path: str | Path = "conversations",
+    base_path: str | Path = CONVERSATIONS_DIR,
     allowed_extensions: set[str] | None = None,
-) -> list[str]:
+) -> list[dict]:
     """
     Return a list of file paths inside the project directory, relative to the
     project directory itself (i.e. without the base_path/username/project_name
@@ -275,7 +275,9 @@ def list_project_files(
     files = []
 
     for f in project_dir.rglob("*"):
-        if f.is_file() and f.suffix.lower() in ALLOWED_EXTENSIONS:
+        if f.is_file() and (
+            allowed_extensions is None or f.suffix.lower() in allowed_extensions
+        ):
             # Get the path relative to the project root (e.g., "templates/base.html")
             rel_path = f.relative_to(project_dir)
 

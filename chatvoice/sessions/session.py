@@ -1,5 +1,6 @@
 import queue
 import threading
+import time
 from typing import Optional
 
 from ..core.interpreter import Interpreter, InterpreterStop
@@ -9,6 +10,10 @@ log = get_logger(__name__)
 
 # Sentinel to unblock the queue when stopping
 _STOP_SENTINEL = object()
+
+# A chat waiting this long for the participant ends: otherwise a tab closed
+# before the WebSocket connected keeps its thread until the server restarts.
+IDLE_TIMEOUT_SECONDS = 60 * 60
 
 
 class ChatSession:
@@ -71,8 +76,11 @@ class ChatSession:
             self._outbox.put(message)
 
     def _recv_from_user(self) -> str:
-        """Blocks until user replies or stop is signaled."""
+        """Blocks until user replies, stop is signaled, or the chat goes idle."""
+        deadline = time.monotonic() + IDLE_TIMEOUT_SECONDS
         while not self._stop_event.is_set():
+            if time.monotonic() > deadline:
+                raise InterpreterStop(Exception("Session idle"))
             try:
                 msg = self._inbox.get(timeout=0.5)
                 if msg is _STOP_SENTINEL:
@@ -92,9 +100,10 @@ class ChatSession:
 
         except InterpreterStop:
             log.info(f"Session {self.session_id} stopped")
-        except Exception as e:
+        except Exception:
             log.exception(f"Error in session {self.session_id}")
-            self._send_to_user({"cmd": "error", "args": [str(e)]})
+            # Details stay in the log: the participant gets no paths or tracebacks.
+            self._send_to_user({"cmd": "error", "args": ["Error interno del bot"]})
         finally:
             interpreter.conversation_store.close(interpreter.conversation_log_id)
             # Signal to WebSocket handler that we're done

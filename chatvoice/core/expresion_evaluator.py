@@ -44,9 +44,8 @@ class ExpressionEvaluator:
             tgt_ref = tgt_ref.setdefault(key, {})
 
         # Update every key in that branch using the matching key in source
-        for key,value in source.items():
+        for key, value in source.items():
             tgt_ref[key] = value
-
 
     def eval_expression(self, expr: str) -> Any:
         """
@@ -58,11 +57,11 @@ class ExpressionEvaluator:
         except (NameNotDefined, InvalidExpression) as e:
             raise EvaluationError(f"Failed to evaluate expression '{expr}': {e}")
 
-    def resolve_value(self, key: str) -> Any:
+    def resolve_value(self, key: str, default: Any = False) -> Any:
         """
         Looks up a key in the slots.
         If not found, attempts to parse it as a Python literal (1, True, 'string').
-        Falls back to returning the raw string.
+        A bare word that is neither (e.g. `si`) returns `default`.
         """
         if key in self.slots:
             return self.slots[key]
@@ -70,7 +69,7 @@ class ExpressionEvaluator:
         try:
             return ast.literal_eval(key)
         except ValueError:
-            return False
+            return default
         except SyntaxError:
             return key
 
@@ -97,7 +96,8 @@ class ExpressionEvaluator:
                     f"Operator '{clause.op}' requires a right operand."
                 )
 
-            right_val = self.resolve_value(clause.right)
+            # `if answer == si`: a bare word on the right compares as text.
+            right_val = self.resolve_value(clause.right, default=clause.right)
             result = self._apply_op(left_val, clause.op, right_val)
 
         # Apply negation (e.g., "if not active")

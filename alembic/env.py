@@ -4,7 +4,7 @@ from sqlalchemy import engine_from_config, pool
 
 import chatvoice.models  # noqa: F401  (registers models on Base.metadata)
 from alembic import context
-from chatvoice.core.config import DatabaseOption, settings
+from chatvoice.core.config import settings
 from chatvoice.core.db import Base
 
 # this is the Alembic Config object, which provides
@@ -27,16 +27,7 @@ target_metadata = Base.metadata
 # my_important_option = config.get_main_option("my_important_option")
 # ... etc.
 
-if settings.DATABASE == DatabaseOption.SQLITE:
-    DATABASE_URI = settings.SQLITE_URI
-    DATABASE_PREFIX = settings.SQLITE_SYNC_PREFIX
-elif settings.DATABASE == DatabaseOption.MYSQL:
-    DATABASE_URI = settings.MYSQL_URI
-    DATABASE_PREFIX = settings.MYSQL_SYNC_PREFIX
-elif settings.DATABASE == DatabaseOption.POSTGRES:
-    DATABASE_URI = settings.POSTGRES_URI
-    DATABASE_PREFIX = settings.POSTGRES_SYNC_PREFIX
-DATABASE_URL = f"{DATABASE_PREFIX}{DATABASE_URI}"
+DATABASE_URL = f"{settings.SQLITE_SYNC_PREFIX}{settings.SQLITE_URI}"
 
 config.set_main_option("sqlalchemy.url", DATABASE_URL)
 

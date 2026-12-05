@@ -691,7 +691,7 @@ def cmd_remember(
     try:
         store.remember(
             user_id=conversation.user_id,
-            project_path=str(conversation.project_pathname),
+            project_path=conversation.kb_key,
             variable=variable,
             value=value,
         )
@@ -1125,17 +1125,13 @@ def resolve_template(
         else:
             res = random.choice(t)
 
-        # Build f-strings dynamically and evaluate them
-        fmt_strings = []
-        for m in res["MSG"]:
-            text = m["TEXT"].strip()
-            if "\n" in text:
-                fmt_strings.append(f'f"""{text}"""')
-            else:
-                fmt_strings.append(f'f"{text}"')
+        # repr() quotes the text safely, so `"` or `"""` in a message can't
+        # break the f-string source.
+        return [
+            simple_eval("f" + repr(m["TEXT"].strip()), names=evaluator.slots)
+            for m in res["MSG"]
+        ]
 
-        return [simple_eval(s, names=evaluator.slots) for s in fmt_strings]
-
-    except (NameNotDefined, InvalidExpression, KeyError) as e:
+    except (NameNotDefined, InvalidExpression, KeyError, SyntaxError) as e:
         log.error(f"Failed to resolve template {name}: {e}")
         return [f"[Error resolving template {name}]"]

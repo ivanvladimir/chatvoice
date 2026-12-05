@@ -1,13 +1,25 @@
 import os
+from pathlib import Path
 
 import yaml
 from sqlalchemy import select
 
 from ..models import KB
+from .config import get_settings
 from .db.database_sync import get_db_ctx
 from .logger import get_logger
 
 log = get_logger(__name__)
+
+
+def kb_key(project_pathname: str | Path) -> str:
+    """KB row key: the project path relative to the conversations dir, so
+    memory survives moving the install (or running it in Docker)."""
+    path = Path(project_pathname).resolve()
+    try:
+        return path.relative_to(get_settings().resolved_conversation_dir()).as_posix()
+    except ValueError:
+        return str(path)  # project outside the conversations dir (console use)
 
 
 class Conversation:
@@ -31,6 +43,7 @@ class Conversation:
         self.slots: dict = {}
         self.return_: dict = {}
         self.user_id = user_id
+        self.kb_key = kb_key(project_pathname)
         self.name = os.path.splitext(filename)[-2]
         self._load_conversation(project_pathname, filename, settings, slots)
 
@@ -134,7 +147,7 @@ class Conversation:
                 result = db.execute(
                     select(KB).filter_by(
                         user_id=self.user_id,
-                        project_path=str(self.project_pathname),
+                        project_path=self.kb_key,
                         is_deleted=False,
                     )
                 )

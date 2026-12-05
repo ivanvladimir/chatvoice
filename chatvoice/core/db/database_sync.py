@@ -4,19 +4,10 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
 from ...models import *
-from ..config import DatabaseOption, settings
+from ..config import settings
 from ..db import Base
 
-if settings.DATABASE == DatabaseOption.SQLITE:
-    DATABASE_URI = settings.SQLITE_URI
-    DATABASE_PREFIX = settings.SQLITE_SYNC_PREFIX
-elif settings.DATABASE == DatabaseOption.MYSQL:
-    DATABASE_URI = settings.MYSQL_URI
-    DATABASE_PREFIX = settings.MYSQL_SYNC_PREFIX
-elif settings.DATABASE == DatabaseOption.POSTGRES:
-    DATABASE_URI = settings.POSTGRES_URI
-    DATABASE_PREFIX = settings.POSTGRES_SYNC_PREFIX
-DATABASE_URL = f"{DATABASE_PREFIX}{DATABASE_URI}"
+DATABASE_URL = f"{settings.SQLITE_SYNC_PREFIX}{settings.SQLITE_URI}"
 
 engine = create_engine(DATABASE_URL, echo=False, future=True)
 

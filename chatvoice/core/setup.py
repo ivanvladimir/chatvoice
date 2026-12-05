@@ -14,7 +14,7 @@ from fastapi.openapi.utils import get_openapi
 from fastapi.staticfiles import StaticFiles
 from fastapi_tailwind import tailwind
 
-from ..api.dependencies import get_current_superuser
+from ..api.dependencies import get_current_admin
 from ..middleware.client_cache_middleware import ClientCacheMiddleware
 from ..middleware.logger_middleware import LoggerMiddleware
 from ..models import *  # noqa: F403
@@ -37,7 +37,6 @@ from .db.database import async_engine as engine
 async def create_tables() -> None:
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
-
 
 
 # -------------- application --------------
@@ -176,6 +175,7 @@ def create_application(
     static_files = StaticFiles(directory=settings.STATIC_DIR_PATH)
     application = FastAPI(lifespan=lifespan, **kwargs)
     if settings.FORCE_HTTPS:
+
         @application.middleware("http")
         async def force_https_urls(request: Request, call_next):
             forwarded_proto = request.headers.get("x-forwarded-proto")
@@ -209,7 +209,7 @@ def create_application(
         if settings.ENVIRONMENT != EnvironmentOption.PRODUCTION:
             docs_router = APIRouter()
             if settings.ENVIRONMENT != EnvironmentOption.LOCAL:
-                docs_router = APIRouter(dependencies=[Depends(get_current_superuser)])
+                docs_router = APIRouter(dependencies=[Depends(get_current_admin)])
 
             @docs_router.get("/docs", include_in_schema=False)
             async def get_swagger_documentation() -> fastapi.responses.HTMLResponse:

@@ -59,7 +59,10 @@ class SessionManager:
             stale_ids = [
                 sid
                 for sid, s in self._sessions.items()
-                if s.user_id == user_id and s.interpreter_name == script_name
+                if s.user_id == user_id
+                and s.interpreter_name == script_name
+                # Also drop finished/idle-stopped sessions nobody looked up again.
+                or (s._thread is not None and not s._thread.is_alive())
             ]
             stale_sessions = [self._sessions.pop(sid) for sid in stale_ids]
             self._sessions[session_id] = session

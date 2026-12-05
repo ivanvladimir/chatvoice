@@ -11,7 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ..crud.users import crud_users
 from .config import settings
 from .db.crud_token_blacklist import crud_token_blacklist
-from .schemas import TokenData
+from .schemas import TokenBlacklistCreate, TokenData
 
 # =============================================================================
 # Configuration
@@ -167,6 +167,24 @@ async def verify_token(
         return TokenData(username_or_email=payload.get("sub"))
     except JWTError:
         return None
+
+
+async def blacklist_token(token: str, db: AsyncSession) -> None:
+    """Revoke a still-valid token until it expires (e.g. on logout)."""
+    try:
+        payload = jwt.decode(
+            token, SECRET_KEY.get_secret_value(), algorithms=[ALGORITHM]
+        )
+    except JWTError:
+        return  # forged or expired: nothing to revoke
+    if await crud_token_blacklist.exists(db, token=token):
+        return
+    await crud_token_blacklist.create(
+        db,
+        object=TokenBlacklistCreate(
+            token=token, expires_at=datetime.fromtimestamp(payload["exp"], UTC)
+        ),
+    )
 
 
 def decode_verification_token(

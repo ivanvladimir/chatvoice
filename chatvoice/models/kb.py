@@ -1,6 +1,6 @@
 from datetime import UTC, datetime
 
-from sqlalchemy import JSON, DateTime, ForeignKey, Integer, String
+from sqlalchemy import JSON, DateTime, ForeignKey, Integer, String, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from ..core.db import Base
@@ -9,6 +9,10 @@ from .user import User
 
 class KB(Base):
     __tablename__ = "kb"
+    # One memory row per user per project: duplicates broke loading (see sql_store).
+    __table_args__ = (
+        UniqueConstraint("user_id", "project_path", name="uq_kb_user_project"),
+    )
     id: Mapped[int] = mapped_column(autoincrement=True, primary_key=True, init=False)
     user_id: Mapped[int] = mapped_column(
         Integer,
@@ -17,7 +21,7 @@ class KB(Base):
         kw_only=True,
     )
     project_path: Mapped[str] = mapped_column(
-        String(64), nullable=False, default="", kw_only=True
+        String(255), nullable=False, default="", kw_only=True
     )
     payload: Mapped[dict] = mapped_column(
         JSON, default=None, nullable=True, kw_only=True

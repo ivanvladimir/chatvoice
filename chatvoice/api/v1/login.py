@@ -22,6 +22,7 @@ from ...core.schemas import Token
 from ...core.security import (
     TokenType,
     authenticate_user,
+    blacklist_token,
     create_access_token,
     create_refresh_token,
     create_verification_token,
@@ -221,8 +222,15 @@ async def refresh_access_token(
 
 
 @router.post("/logout")
-async def logout(response: Response) -> MessageResponse:
-    """Logout by clearing the refresh token cookie."""
+async def logout(
+    request: Request,
+    response: Response,
+    db: Annotated[AsyncSession, Depends(async_get_db)],
+) -> MessageResponse:
+    """Logout: revoke the refresh token, so a copied cookie stops working too."""
+    refresh_token = request.cookies.get("refresh_token")
+    if refresh_token:
+        await blacklist_token(refresh_token, db)
     clear_refresh_cookie(response)
     return MessageResponse(message="Sesión cerrada exitosamente.")
 

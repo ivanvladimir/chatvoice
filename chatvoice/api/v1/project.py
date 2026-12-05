@@ -48,6 +48,7 @@ from ...schemas.project import (
 from ...schemas.user import UserBrief
 from ...utils.markdown import render_markdown
 from ...utils.project import (
+    CONVERSATIONS_DIR,
     GitImportError,
     clone_project_directory,
     python_files,
@@ -106,7 +107,7 @@ async def get_project_base(
     project["owner_username"] = owner["username"]
 
     base_path = (
-        Path("conversations") / owner["username"] / project["project_name"]
+        CONVERSATIONS_DIR / owner["username"] / project["project_name"]
     ).resolve()
 
     return base_path, project
@@ -839,9 +840,7 @@ async def create_project_htmx(
         errors.append("El nombre clave del proyecto es necesario")  # FIXED: typo
 
     try:
-        project_dir = create_project_directory(
-            current_user["username"], project_name, "conversations/hello_world"
-        )
+        project_dir = create_project_directory(current_user["username"], project_name)
     except FileNotFoundError:
         errors.append("El directorio con el proyecto base no está disponible")
     except FileExistsError:
@@ -933,10 +932,10 @@ async def delete_project_htmx(
     # Move the files aside: frees the name for reuse and stops the bot from
     # running. .trash/<user>/<name>-<ts> can't match a /<username>/<script> URL.
     owner = await crud_users.get(db, id=project["owner_id"])
-    project_dir = Path("conversations") / owner["username"] / project["project_name"]
+    project_dir = CONVERSATIONS_DIR / owner["username"] / project["project_name"]
     if project_dir.is_dir():
         timestamp = datetime.now(UTC).strftime("%Y%m%d_%H%M%S")
-        trash_dir = Path("conversations") / ".trash" / owner["username"]
+        trash_dir = CONVERSATIONS_DIR / ".trash" / owner["username"]
         await asyncio.to_thread(trash_dir.mkdir, parents=True, exist_ok=True)
         await asyncio.to_thread(
             shutil.move,

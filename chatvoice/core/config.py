@@ -2,7 +2,7 @@ import os
 from enum import Enum
 from pathlib import Path
 
-from pydantic import SecretStr, computed_field, model_validator
+from pydantic import SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from starlette.config import Config
 
@@ -52,16 +52,6 @@ class CryptSettings:
         return self
 
 
-class DatabaseOption(str, Enum):
-    SQLITE: str = "sqlite"
-    MYSQL: str = "mysql"
-    POSTGRES: str = "postgres"
-
-
-class DatabaseOptionSettings:
-    DATABASE: DatabaseOption = "sqlite"
-
-
 class DatabaseSettings:
     pass
 
@@ -70,42 +60,6 @@ class SQLiteSettings(DatabaseSettings):
     SQLITE_URI: str = "./sql_app.db"
     SQLITE_SYNC_PREFIX: str = "sqlite:///"
     SQLITE_ASYNC_PREFIX: str = "sqlite+aiosqlite:///"
-
-
-class MySQLSettings(DatabaseSettings):
-    MYSQL_USER: str = "username"
-    MYSQL_PASSWORD: str = "password"
-    MYSQL_SERVER: str = "localhost"
-    MYSQL_PORT: int = 5432
-    MYSQL_DB: str = "dbname"
-    MYSQL_SYNC_PREFIX: str = "mysql://"
-    MYSQL_ASYNC_PREFIX: str = "mysql+aiomysql://"
-    MYSQL_URL: str | None = None
-
-    @computed_field  # type: ignore[prop-decorator]
-    @property
-    def MYSQL_URI(self) -> str:
-        credentials = f"{self.MYSQL_USER}:{self.MYSQL_PASSWORD}"
-        location = f"{self.MYSQL_SERVER}:{self.MYSQL_PORT}/{self.MYSQL_DB}"
-        return f"{credentials}@{location}"
-
-
-class PostgresSettings(DatabaseSettings):
-    POSTGRES_USER: str = "postgres"
-    POSTGRES_PASSWORD: str = "postgres"
-    POSTGRES_SERVER: str = "localhost"
-    POSTGRES_PORT: int = 5432
-    POSTGRES_DB: str = "postgres"
-    POSTGRES_SYNC_PREFIX: str = "postgresql://"
-    POSTGRES_ASYNC_PREFIX: str = "postgresql+asyncpg://"
-    POSTGRES_URL: str | None = None
-
-    @computed_field  # type: ignore[prop-decorator]
-    @property
-    def POSTGRES_URI(self) -> str:
-        credentials = f"{self.POSTGRES_USER}:{self.POSTGRES_PASSWORD}"
-        location = f"{self.POSTGRES_SERVER}:{self.POSTGRES_PORT}/{self.POSTGRES_DB}"
-        return f"{credentials}@{location}"
 
 
 class AdminSettings:
@@ -161,57 +115,35 @@ class EnvironmentOption(str, Enum):
 
 
 class LLMProvider(str, Enum):
-    OPENAI = "openai"
-    ANTHROPIC = "anthropic"
+    # Only providers with a client in utils/llm.py:init_llm_client belong here.
     GOOGLE = "google"
-    AZURE_OPENAI = "azure_openai"
     NONE = "none"
 
 
 class LLMSettings:  # <-- plain class, no BaseSettings here
     LLM_PROVIDER: LLMProvider = LLMProvider.NONE
-
-    OPENAI_API_KEY: SecretStr | None = None
-    ANTHROPIC_API_KEY: SecretStr | None = None
     GOOGLE_API_KEY: SecretStr | None = None
-    AZURE_OPENAI_API_KEY: SecretStr | None = None
-    NONE_API_KEY: None = None
-    AZURE_OPENAI_ENDPOINT: str | None = None
 
     @model_validator(mode="after")
     def check_active_key_present(self) -> "LLMSettings":
-        key = self.active_api_key
-        if key is None or not key.get_secret_value().strip():
+        if self.LLM_PROVIDER == LLMProvider.GOOGLE and not (
+            self.GOOGLE_API_KEY and self.GOOGLE_API_KEY.get_secret_value().strip()
+        ):
             raise ValueError(
-                f"LLM_PROVIDER is set to '{self.LLM_PROVIDER.value}' but "
-                f"'{self.LLM_PROVIDER.value.upper()}_API_KEY' is missing or empty in .env"
+                "LLM_PROVIDER is set to 'google' but 'GOOGLE_API_KEY' is missing "
+                "or empty in .env"
             )
         return self
 
-    @property
-    def active_api_key(self) -> SecretStr | None:
-        mapping = {
-            LLMProvider.OPENAI: self.OPENAI_API_KEY,
-            LLMProvider.ANTHROPIC: self.ANTHROPIC_API_KEY,
-            LLMProvider.GOOGLE: self.GOOGLE_API_KEY,
-            LLMProvider.AZURE_OPENAI: self.AZURE_OPENAI_API_KEY,
-            LLMProvider.NONE: self.NONE_API_KEY,
-        }
-        return mapping[self.LLM_PROVIDER]
-
     def get_key(self) -> str:
-        key = self.active_api_key
-        assert key is not None
-        return key.get_secret_value()
+        assert self.GOOGLE_API_KEY is not None
+        return self.GOOGLE_API_KEY.get_secret_value()
 
 
 class Settings(
     AppSettings,
     CryptSettings,
-    DatabaseOptionSettings,
     SQLiteSettings,
-    MySQLSettings,
-    PostgresSettings,
     PathSettings,
     AdminSettings,
     EnvironmentSettings,

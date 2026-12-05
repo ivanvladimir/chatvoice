@@ -11,7 +11,6 @@ from ..core.exceptions.http_exceptions import (
 )
 from ..core.security import TokenType, decode_ws_token, oauth2_scheme, verify_token
 from ..crud.users import crud_users
-from ..schemas.user import UserRead
 from ..sessions.session import ChatSession
 from ..transport.ws import WS
 
@@ -72,15 +71,6 @@ async def get_ws_session(
         raise WebSocketException(code=1008, reason="Session expired")
 
     return session
-
-
-async def get_current_superuser(
-    current_user: Annotated[dict, Depends(get_current_user)],
-) -> UserRead:
-    if not current_user["role"] == "superuser":
-        raise ForbiddenException("You do not have enough privileges.")
-
-    return current_user
 
 
 async def get_current_admin(

@@ -18,6 +18,7 @@ from fastapi.responses import JSONResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.websockets import WebSocketState
 
+from ...core.config import settings
 from ...core.db.database import async_get_db
 from ...core.dependencies.paths import RuntimeContext, get_project_context
 from ...core.interpreter import Interpreter
@@ -126,9 +127,9 @@ async def establish_ws_session(
 
     # 3. Generate token & set cookie
     # Lifespan comes from settings.WS_SESSION_EXPIRE_MINUTES (see
-    # create_ws_session_token) rather than being hardcoded here, so a
-    # reconnect after a brief network drop doesn't fail just because the
-    # conversation ran longer than a fixed value baked into this endpoint.
+    # create_ws_session_token). The token only opens the socket: the session is
+    # removed when the socket closes, and chatbot.js starts a new run instead
+    # of reconnecting.
     ws_token = create_ws_session_token(
         data={
             "sub": session.session_id,
@@ -160,7 +161,7 @@ async def establish_ws_session(
         path="/",
         httponly=True,
         samesite="lax",
-        secure=False,
+        secure=settings.ENVIRONMENT == "production",
     )
 
     return response
