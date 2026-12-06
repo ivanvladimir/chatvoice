@@ -317,8 +317,9 @@ async def upload_files(
                 continue
             await asyncio.to_thread(dest.write_bytes, content)  # Sync write offloaded
             uploaded += 1
-        except Exception as e:
-            skipped.append(f"{filename} (error: {e})")
+        except Exception:
+            log.exception("project_file_upload_failed", file=str(dest))
+            skipped.append(f"{filename} (no se pudo guardar)")
 
     return {
         "uploaded_count": uploaded,
@@ -585,8 +586,9 @@ async def get_file_editor_htmx(
 
     try:
         content = await asyncio.to_thread(target_file.read_text, encoding="utf-8")
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Error reading file: {str(e)}")
+    except Exception:
+        log.exception("project_file_read_failed", file=str(target_file))
+        raise HTTPException(status_code=500, detail="No se pudo leer el archivo.")
 
     can_edit = await _can_edit(project_uuid, db, current_user)
     files = list_project_files(
