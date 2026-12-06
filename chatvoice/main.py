@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from functools import wraps
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Annotated, Literal
 
@@ -14,38 +14,31 @@ from .core.logger import get_logger, setup_logging
 # Default configuration values
 CHATVOICE_CONFIG_PATH = Path("config.toml")
 CHATVOICE_LOG_FILE = "logs/chatvoice.log"
-CHATVOICE_LOG_LEVEL = "error"
+CHATVOICE_LOG_LEVEL: Literal["error"] = "error"
 CHATVOICE_NAME = "chatvoice"
 CHATVOICE_HOST = "0.0.0.0"
 CHATVOICE_PORT = 9000
-CHATVOICE_RELOAD = True
+CHATVOICE_RELOAD = False
 CHATVOICE_WORKERS = 1
-CHATVOICE_LOG_JSON = False
-CHATVOICE_TEMPLATES_PATH = "chatvoice/front/templates"
-CHATVOICE_CONTENT_PATH = "chatvoice/content"
-CHATVOICE_STATIC_PATH = "chatvoice/static"
-CHATVOICE_ROOT_KEYS = ["chatvoice"]
 
 LogLevel = Literal["critical", "error", "warning", "info", "debug", "trace"]
 
 
-def with_logging(func):
-    """Decorator to setup logging before command execution.
+@cyclopts.Parameter(name="*")
+@dataclass
+class Logging:
+    """Logging options every command shares (flags and config keys stay flat)."""
 
-    Extracts logging-related keyword arguments, configures logging,
-    and calls the wrapped function without those parameters.
-    """
+    logging_json: bool = False
+    logging_level: LogLevel = CHATVOICE_LOG_LEVEL
+    logging_file: str = CHATVOICE_LOG_FILE
 
-    @wraps(func)
-    def wrapper(*args, **kwargs):
+    def setup(self) -> None:
         setup_logging(
-            json_output=kwargs.pop("logging_json", False),
-            log_file=kwargs.pop("logging_file", CHATVOICE_LOG_FILE),
-            log_level=kwargs.pop("logging_level", CHATVOICE_LOG_LEVEL),
+            json_output=self.logging_json,
+            log_file=self.logging_file,
+            log_level=self.logging_level,
         )
-        return func(*args, **kwargs)
-
-    return wrapper
 
 
 cli = cyclopts.App(
@@ -55,16 +48,13 @@ cli = cyclopts.App(
 
 
 @cli.command
-@with_logging
 def console(
     project_pathname: Annotated[
         Path, cyclopts.Parameter(validator=cyclopts.validators.Path(exists=True))
     ],
     *,
     name: str = CHATVOICE_NAME,
-    logging_json: bool = False,
-    logging_level: LogLevel = CHATVOICE_LOG_LEVEL,
-    logging_file: str = CHATVOICE_LOG_FILE,
+    log_opts: Logging = Logging(),
 ) -> None:
     """Run the chat from the console.
 
@@ -75,6 +65,7 @@ def console(
     name : str
         Name identifier for the chat system.
     """
+    log_opts.setup()
     from .transport.console import Console
     from .utils.llm import init_llm_client
 
@@ -105,20 +96,16 @@ def console(
 
 
 @cli.command
-@with_logging
 def server(
     host: str = CHATVOICE_HOST,
     port: int = CHATVOICE_PORT,
-    content_path: Path = CHATVOICE_CONTENT_PATH,
-    templates_path: Path = CHATVOICE_TEMPLATES_PATH,
-    static_path: Path = CHATVOICE_STATIC_PATH,
     reload: bool = CHATVOICE_RELOAD,
     workers: int = CHATVOICE_WORKERS,
-    logging_json: bool = CHATVOICE_LOG_JSON,
-    logging_level: LogLevel = CHATVOICE_LOG_LEVEL,
-    logging_file: str = CHATVOICE_LOG_FILE,
+    *,
+    log_opts: Logging = Logging(),
 ) -> None:
     """Run the server chat."""
+    log_opts.setup()
     log = get_logger(__name__)
 
     import uvicorn
@@ -139,17 +126,16 @@ def server(
 
 
 @cli.command
-@with_logging
 def create_user(
-    logging_json: bool = False,
-    logging_level: str = "debug",  # More verbose for admin operations
-    logging_file: str = CHATVOICE_LOG_FILE,
+    *,
+    log_opts: Logging = Logging(),
 ) -> None:
     """Create user."""
+    log_opts.setup()
     log = get_logger(__name__)
     from .utils.user import create_user
 
-    print("About to create [yellow]admin user[/].")
+    print("About to create a [yellow]user[/].")
     username, role = create_user()
     if role:
         log.info(f"User '{username}' created successfully with role '{role}'.")
@@ -160,13 +146,12 @@ def create_user(
 
 
 @cli.command
-@with_logging
 def create_admin(
-    logging_json: bool = False,
-    logging_level: str = "debug",  # More verbose for admin operations
-    logging_file: str = CHATVOICE_LOG_FILE,
+    *,
+    log_opts: Logging = Logging(),
 ) -> None:
     """Give a user admin access: promote an existing user or create a new one."""
+    log_opts.setup()
     log = get_logger(__name__)
     from .utils.user import create_admin_user
 
@@ -181,15 +166,12 @@ def create_admin(
 
 
 @cli.command
-@with_logging
 def create_batch_users(
     prefix: str,
     count: int,
     output: Path = Path("batch_users.csv"),
     *,
-    logging_json: bool = False,
-    logging_level: str = "debug",  # More verbose for admin operations
-    logging_file: str = CHATVOICE_LOG_FILE,
+    log_opts: Logging = Logging(),
 ) -> None:
     """Create a batch of anonymous users.
 
@@ -206,6 +188,7 @@ def create_batch_users(
     output : Path
         CSV file the credentials are written to.
     """
+    log_opts.setup()
     log = get_logger(__name__)
     from .utils.user import create_batch_users
 
@@ -231,40 +214,37 @@ def create_batch_users(
 
 
 @cli.command
-@with_logging
 def audit_admin_users(
-    logging_json: bool = False,
-    logging_level: str = "debug",  # More verbose for admin operations
-    logging_file: str = CHATVOICE_LOG_FILE,
+    *,
+    log_opts: Logging = Logging(),
 ) -> None:
     """List the users with admin access (role=admin)."""
+    log_opts.setup()
     from .utils.user import audit_admin_users
 
     audit_admin_users()
 
 
 @cli.command
-@with_logging
 def review_plugins(
-    logging_json: bool = False,
-    logging_level: str = "debug",  # More verbose for admin operations
-    logging_file: str = CHATVOICE_LOG_FILE,
+    *,
+    log_opts: Logging = Logging(),
 ) -> None:
     """Review .py files of git-imported projects: accept or delete each one."""
+    log_opts.setup()
     from .utils.project import review_plugins
 
     review_plugins()
 
 
 @cli.command
-@with_logging
 def create_tier(
-    logging_json: bool = False,
-    logging_level: str = "debug",  # More verbose for admin operations
-    logging_file: str = CHATVOICE_LOG_FILE,
+    *,
+    log_opts: Logging = Logging(),
 ) -> None:
     """Create a tier."""
-    from utils.admin import create_tier
+    log_opts.setup()
+    from .utils.user import create_tier
 
     print("About to create a [yellow]tier[/].")
     create_tier()

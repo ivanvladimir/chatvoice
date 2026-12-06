@@ -38,6 +38,28 @@ def audit_admin_users():
             print("-" * 30)
 
 
+def _add_user(session, user_create: UserCreate, role: UserRole) -> User | None:
+    """Add a verified user with ``role`` (UserCreate always forces role=user).
+    Returns None, adding nothing, if the username or email is already taken."""
+    taken = session.execute(
+        select(User.id).where(
+            (User.username == user_create.username) | (User.email == user_create.email)
+        )
+    ).first()
+    if taken:
+        return None
+    user_internal = UserCreateInternal(
+        **user_create.model_dump(exclude={"password", "role", "is_verified"}),
+        hashed_password=get_password_hash(user_create.password),
+        role=role,
+        is_verified=True,
+    )
+    user = User(**user_internal.model_dump())
+    session.add(user)
+    session.flush()
+    return user
+
+
 def create_admin_user():
     """
     Give a user admin access (role=admin): promotes an existing app user, or
@@ -72,44 +94,27 @@ def create_admin_user():
 
     try:
         user_create = UserCreate(
-            name=name,
-            username=username,
-            email=email,
-            password=passwd,
-            role=UserRole.admin,
+            name=name, username=username, email=email, password=passwd
         )
     except Exception as e:
         print(f"[red]Validation error: {e}[/]")
         return (username, None)
 
     with get_db_ctx() as session:
-        if session.execute(
-            select(User).where(User.email == email)
-        ).scalar_one_or_none():
-            print(f"[red]User with email '{email}' already exists.[/]")
+        if _add_user(session, user_create, UserRole.admin) is None:
+            print(f"[red]Username '{username}' or email '{email}' already exists.[/]")
             return (username, None)
-
-        user_internal = UserCreateInternal(
-            name=user_create.name,
-            username=user_create.username,
-            email=user_create.email,
-            hashed_password=get_password_hash(passwd),
-            role=UserRole.admin,
-        )
-        new_user = User(**user_internal.model_dump())
-        new_user.is_verified = True
-        session.add(new_user)
 
     return username, True
 
 
 def create_user():
     """Create a user with a selectable role via CLI."""
-    name = Prompt.ask("Enter your name", default="IVMR")
-    username = Prompt.ask("Enter your username", default="user")
-    email = Prompt.ask("Enter your email", default="user@ejemplo.com")
-    institution = Prompt.ask("Enter the name of your institution", default="")
-    description = Prompt.ask("Enter a brief description of yourself", default="")
+    name = Prompt.ask("Enter the name")
+    username = Prompt.ask("Enter the username", default="user")
+    email = Prompt.ask("Enter the email", default="user@ejemplo.com")
+    institution = Prompt.ask("Enter the name of the institution", default="")
+    description = Prompt.ask("Enter a brief description", default="")
 
     # Role selection
     print("\n[bold]Select user role:[/]")
@@ -124,14 +129,13 @@ def create_user():
     )
     selected_role = roles[role_choice - 1]
 
-    passwd = Prompt.ask("Enter your password", password=True)
-    passwd_ = Prompt.ask("Confirm your password", password=True)
+    passwd = Prompt.ask("Enter the password", password=True)
+    passwd_ = Prompt.ask("Confirm the password", password=True)
 
     if passwd != passwd_:
         print("[red]Passwords do not match. Please try again.[/]")
-        return (name, None)
+        return (username, None)
 
-    # Validate with Pydantic schema
     try:
         user_create = UserCreate(
             name=name,
@@ -140,46 +144,18 @@ def create_user():
             institution=institution or None,
             description=description or None,
             password=passwd,
-            role=selected_role,
         )
     except Exception as e:
         print(f"[red]Validation error: {e}[/]")
-        return (name, None)
+        return (username, None)
 
-    hashed_password = get_password_hash(passwd)
     init_db()
-
     with get_db_ctx() as session:
-        query = select(User).filter_by(email=email)
-        result = session.execute(query)
-        user = result.scalar_one_or_none()
+        if _add_user(session, user_create, selected_role) is None:
+            print(f"[red]Username '{username}' or email '{email}' already exists.[/]")
+            return (username, None)
 
-    if user is not None:
-        print(f"[red]User with email '{email}' already exists. Please try again.[/]")
-        return (name, None)
-
-    # Use UserCreateInternal with selected role
-    user_internal = UserCreateInternal(
-        name=user_create.name,
-        username=user_create.username,
-        email=user_create.email,
-        institution=user_create.institution,
-        description=user_create.description,
-        hashed_password=hashed_password,
-        role=selected_role,
-    )
-
-    new_user = User(**user_internal.model_dump())
-    new_user.is_verified = True
-
-    with get_db_ctx() as session:
-        session.add(new_user)
-        session.flush()
-        # Capture values while session is active
-        username = new_user.name
-        userrole = new_user.role.value
-
-    return username, userrole
+    return username, selected_role.value
 
 
 _PASSWORD_SPECIALS = "!@#$%^&*()-_=+"
@@ -238,22 +214,13 @@ def create_batch_users(prefix: str, count: int, output: Path):
 
     created: list[tuple[str, str, str]] = []
     skipped: list[str] = []
+    output = Path(output)
 
     with get_db_ctx() as session:
         for n in range(1, count + 1):
             username = f"{prefix}{n}"
             email = f"{username}@anonimo.com"
-
-            existing = session.execute(
-                select(User).filter((User.username == username) | (User.email == email))
-            ).scalar_one_or_none()
-            if existing is not None:
-                skipped.append(username)
-                continue
-
             password = generate_password()
-
-            # Validate through the same schema the interactive command uses.
             user_create = UserCreate(
                 name="Anonimo",
                 username=username,
@@ -263,30 +230,19 @@ def create_batch_users(prefix: str, count: int, output: Path):
                 password=password,
                 role=UserRole.user,
             )
-            user_internal = UserCreateInternal(
-                name=user_create.name,
-                username=user_create.username,
-                email=user_create.email,
-                institution=None,
-                description=None,
-                hashed_password=get_password_hash(password),
-                role=UserRole.user,
-            )
-            new_user = User(**user_internal.model_dump())
-            new_user.is_verified = True
-
-            session.add(new_user)
+            if _add_user(session, user_create, UserRole.user) is None:
+                skipped.append(username)
+                continue
             created.append((username, email, password))
 
-    output = Path(output)
-    if output.parent and not output.parent.exists():
+        # Written before the commit: if this fails, no user is created whose
+        # password would be lost (only its hash is stored).
         output.parent.mkdir(parents=True, exist_ok=True)
-
-    with output.open("w", newline="", encoding="utf-8") as fh:
-        writer = csv.writer(fh)
-        writer.writerow(["username", "email", "name", "password"])
-        for username, email, password in created:
-            writer.writerow([username, email, "Anonimo", password])
+        with output.open("w", newline="", encoding="utf-8") as fh:
+            writer = csv.writer(fh)
+            writer.writerow(["username", "email", "name", "password"])
+            for username, email, password in created:
+                writer.writerow([username, email, "Anonimo", password])
 
     return len(created), len(skipped), output
 
@@ -306,6 +262,5 @@ def create_tier():
 
     with get_db_ctx() as session:
         session.add(Tier(name=tiername))
-        session.commit()
 
     print(f"Tiername '{tiername}' created successfully.")

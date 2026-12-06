@@ -1,4 +1,4 @@
-from typing import Any, Callable, Literal
+from typing import TYPE_CHECKING
 
 import bcrypt
 from rich.console import Console as PConsole
@@ -12,6 +12,9 @@ from ..models import User
 from ..schemas.user import UserRead
 from ..sessions.manager import SessionManager
 
+if TYPE_CHECKING:
+    from ..core.interpreter import Interpreter
+
 log = get_logger(__name__)
 
 
@@ -23,7 +26,7 @@ class Console:
         self.console = PConsole(record=True)
         log.info("Starting console chat")
 
-    def authenticate_user(self) -> dict[str, Any] | Literal[False]:
+    def authenticate_user(self) -> UserRead | None:
         """Managing authentification"""
         username_or_email = Prompt.ask("Enter your username or email")
         password = Prompt.ask("Enter your password", password=True)
@@ -44,26 +47,26 @@ class Console:
                 log.error(
                     "Username or email not found", username_or_email=username_or_email
                 )
-                return False
+                return None
 
             if not bcrypt.checkpw(password.encode(), db_user.hashed_password.encode()):
                 log.error(
                     "Authentication failed for user",
                     username_or_email=username_or_email,
                 )
-                return False
+                return None
             user_read = UserRead.model_validate(db_user)
             db.expunge(db_user)
         return user_read
 
-    def run(self, user_id: int, interpreter: Callable):
+    def run(self, user_id: int, interpreter: "Interpreter"):
         """Run the script"""
         session = self.session_manager.create(user_id, interpreter)
         self.console.print("\n====== Starting conversation =====")
         while True:
             m = session.recv()
             if m is None:
-                return
+                break
             if m["cmd"] == "say" and len(m["args"]) > 0:
                 for msg in m["args"]:
                     self.console.print(
@@ -72,10 +75,13 @@ class Console:
                     self.console.print(Markdown(msg))
                     self.console.file.flush()
             elif m["cmd"] == "listen":
-                input = self.console.input(
-                    f"[red]{interpreter.settings['_name_user']}[/]: "
-                )
-                session.send(input)
+                try:
+                    text = self.console.input(
+                        f"[red]{interpreter.settings['_name_user']}[/]: "
+                    )
+                except (EOFError, KeyboardInterrupt):
+                    break
+                session.send(text)
                 self.console.print()
                 self.console.file.flush()
             elif m["cmd"] == "info" and len(m["args"]) > 0:
@@ -92,4 +98,5 @@ class Console:
                 self.console.print()
                 self.console.file.flush()
 
+        self.session_manager.shutdown()
         self.console.print("\n====== Conversation finished =====")
