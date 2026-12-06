@@ -1,31 +1,32 @@
 {# ─── Single document list item (used both in the card and OOB-inserted on create) ─── #}
-<li class="flex items-center justify-between gap-2 text-xs bg-base-100 rounded px-2 py-1"
+<li class="flex items-center justify-between gap-2 text-sm rounded px-1 py-0.5 hover:bg-base-200"
     id="conversation-document-{{ doc.id }}"
     {% if oob_target %}hx-swap-oob="beforeend:{{ oob_target }}"{% endif %}>
     <button type="button"
-            class="min-w-0 flex items-center gap-1.5 hover:opacity-70 transition-opacity text-left"
+            class="min-w-0 flex-1 flex items-center gap-1.5 py-1 text-left hover:underline"
             @click="document.dispatchEvent(new CustomEvent('openDocumentViewModal', {
                 detail: { url: '{{ url_for('get_conversation_document_htmx', conversation_uuid=conversation.uuid, document_id=doc.id) }}' }
             }))">
-        <span class="badge badge-ghost badge-xs shrink-0">{{ doc.kind }}</span>
+        <span class="badge badge-outline badge-xs shrink-0">{{ doc.kind }}</span>
         <span class="truncate" title="{{ doc.title }}">{{ doc.title }}</span>
     </button>
     <button type="button"
-            class="text-error/40 hover:text-error shrink-0"
+            class="btn btn-ghost btn-xs btn-square max-sm:size-11 shrink-0 text-base-content/70 hover:text-error focus-visible:text-error"
+            aria-label="Eliminar documento {{ doc.title }}"
             title="Eliminar documento"
             @click="document.dispatchEvent(new CustomEvent('openConfirmModal', {
                 detail: {
                     title: 'Eliminar documento',
-                    message: '¿Estás seguro de eliminar este documento?',
-                    confirmLabel: 'Eliminar',
+                    message: 'Se borrará para siempre este documento. No se puede deshacer.',
+                    confirmLabel: 'Eliminar para siempre',
                     method: 'DELETE',
                     url: '{{ url_for('delete_conversation_document_htmx', conversation_uuid=conversation.uuid, document_id=doc.id) }}',
                     target: '#conversation-document-{{ doc.id }}',
                     swap: 'delete'
                 }
             }))">
-        <svg xmlns="http://www.w3.org/2000/svg" class="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
+        <svg xmlns="http://www.w3.org/2000/svg" class="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
         </svg>
     </button>
 </li>

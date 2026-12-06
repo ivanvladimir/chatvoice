@@ -1,44 +1,61 @@
 {# ─── Conversation tags fragment: re-rendered wholesale on add/remove ─── #}
-<div class="flex flex-wrap items-center gap-1 mt-2" id="conversation-tags-{{ conversation.id }}">
+{# In list rows (tags_row) an untagged row hides this on phones until its tag button opens the input. #}
+{# Saves only on Enter or ✓ (leaving the field keeps the draft); success swaps this fragment, errors toast and keep the text. #}
+{% set hide_on_phone = tags_row is defined and tags_row and not conversation.tags %}
+<div class="flex flex-wrap items-center gap-1 {{ 'max-sm:hidden' if hide_on_phone else '' }}"
+     :class="adding && '!flex'"
+     id="conversation-tags-{{ conversation.id }}"
+     x-data="{
+         adding: false, value: '', saving: false,
+         start() { this.adding = true; this.$nextTick(() => this.$refs.tagInput.focus()); },
+         cancel() { this.adding = false; this.value = ''; },
+         submit() {
+             const tag = this.value.trim();
+             if (this.saving || !tag) return;
+             this.saving = true;
+             htmx.ajax('POST', '{{ url_for('add_conversation_tag_htmx', conversation_uuid=conversation.uuid) }}', {
+                 target: '#conversation-tags-{{ conversation.id }}', swap: 'outerHTML', values: { tag }
+             }).finally(() => { this.saving = false; });
+         }
+     }"
+     @open-tag-input.document="$event.detail === {{ conversation.id }} && start()">
     {% for tag in conversation.tags %}
-    <span class="badge badge-outline badge-sm gap-1">
+    <span class="badge badge-outline badge-sm gap-0.5 pr-0.5">
         {{ tag }}
         <button type="button"
-                class="hover:text-error"
+                class="-my-1 p-1 max-sm:p-2 max-sm:-my-2 rounded-full hover:text-error focus-visible:text-error"
+                aria-label="Quitar etiqueta {{ tag }}"
                 title="Quitar etiqueta"
                 @click="htmx.ajax('DELETE', '{{ url_for('remove_conversation_tag_htmx', conversation_uuid=conversation.uuid, tag=tag) }}', {target: '#conversation-tags-{{ conversation.id }}', swap: 'outerHTML'})">
-            <svg xmlns="http://www.w3.org/2000/svg" class="h-3 w-3" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+            <svg xmlns="http://www.w3.org/2000/svg" class="h-3 w-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
                 <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
             </svg>
         </button>
     </span>
     {% endfor %}
 
-    <span x-data="{ adding: false, value: '' }">
-        <button type="button"
-                x-show="!adding"
-                @click="adding = true; $nextTick(() => $refs.tagInput.focus())"
-                class="badge badge-ghost badge-sm">
-            + etiqueta
+    <button type="button"
+            x-show="!adding"
+            @click="start()"
+            class="badge badge-ghost badge-sm text-base-content/70 hover:text-base-content hover:badge-neutral">
+        + Etiqueta
+    </button>
+    <form x-show="adding" x-cloak @submit.prevent="submit()" class="inline-flex items-center gap-1">
+        <input x-ref="tagInput"
+               x-model="value"
+               @keydown.escape.prevent.stop="cancel()"
+               :disabled="saving"
+               type="text"
+               list="known-tags"
+               aria-label="Nueva etiqueta (Enter para guardar, Esc para cancelar)"
+               placeholder="nueva etiqueta"
+               class="input input-xs w-32" />
+        <button type="submit" class="btn btn-ghost btn-xs btn-square max-sm:size-9" aria-label="Guardar etiqueta" :disabled="saving || !value.trim()">
+            <span x-show="saving" class="loading loading-spinner loading-xs"></span>
+            <svg x-show="!saving" xmlns="http://www.w3.org/2000/svg" class="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7" /></svg>
         </button>
-        <form x-show="adding"
-              x-cloak
-              @submit.prevent="
-                  if (value.trim()) {
-                      htmx.ajax('POST', '{{ url_for('add_conversation_tag_htmx', conversation_uuid=conversation.uuid) }}', {
-                          target: '#conversation-tags-{{ conversation.id }}',
-                          swap: 'outerHTML',
-                          values: { tag: value.trim() }
-                      });
-                  }
-                  adding = false; value = '';
-              ">
-            <input x-ref="tagInput"
-                   x-model="value"
-                   @blur="adding = false; value = ''"
-                   type="text"
-                   placeholder="nueva etiqueta"
-                   class="input input-bordered input-xs w-28" />
-        </form>
-    </span>
+        <button type="button" class="btn btn-ghost btn-xs btn-square max-sm:size-9" aria-label="Cancelar" @click="cancel()">
+            <svg xmlns="http://www.w3.org/2000/svg" class="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" /></svg>
+        </button>
+    </form>
 </div>

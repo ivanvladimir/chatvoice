@@ -93,6 +93,8 @@ class ProjectCreateInternal(ProjectCreate):
     owner_id: int = Field(
         ..., gt=0, description="ID of the project owner (set server-side)"
     )
+    # New bots start as drafts: publishing is a deliberate step.
+    is_active: bool = Field(default=False)
 
 
 class ProjectImportGit(BaseModel):

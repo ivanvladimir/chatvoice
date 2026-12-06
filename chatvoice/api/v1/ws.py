@@ -15,6 +15,7 @@ from fastapi import (
     WebSocketDisconnect,
 )
 from fastapi.responses import JSONResponse
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.websockets import WebSocketState
 
@@ -28,6 +29,7 @@ from ...core.types import UserRole
 from ...crud.conversations import crud_conversation_logs
 from ...crud.projects import crud_projects
 from ...crud.users import crud_users
+from ...models.project import ProjectMember
 from ...schemas.conversation import (
     ConversationLogCreateInternal,
     ConversationLogListItem,
@@ -48,6 +50,19 @@ def can_see_debug(current_user: dict, owner_username: str | None) -> bool:
     if current_user.get("role") in (UserRole.admin, UserRole.editor, UserRole.observer):
         return True
     return owner_username is not None and current_user["username"] == owner_username
+
+
+async def _is_team(db: AsyncSession, project: dict, user_id: int) -> bool:
+    """Owner or member of the project."""
+    if project["owner_id"] == user_id:
+        return True
+    member = await db.execute(
+        select(ProjectMember.id).where(
+            ProjectMember.project_id == project["id"],
+            ProjectMember.user_id == user_id,
+        )
+    )
+    return member.first() is not None
 
 
 @router.post("/ws-session/{script}", name="establish_ws_session_")
@@ -87,10 +102,18 @@ async def establish_ws_session(
                 db, project_name=script, owner_id=owner["id"], is_deleted=False
             )
             if project:
-                if project["import_status"] != "ready" or not project["is_active"]:
+                if project["import_status"] != "ready":
                     raise HTTPException(
                         status_code=409,
-                        detail="Proyecto no disponible: inactivo, o importación o revisión pendiente",
+                        detail="Proyecto no disponible: importación o revisión pendiente",
+                    )
+                # A draft is hidden from everyone except its owner and members,
+                # who need to test it before publishing.
+                if not project["is_active"] and not await _is_team(
+                    db, project, user_id
+                ):
+                    raise HTTPException(
+                        status_code=409, detail="Proyecto no disponible: borrador"
                     )
                 project_id = project["id"]
 

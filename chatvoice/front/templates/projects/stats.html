@@ -12,25 +12,24 @@ hx-target="this"
 hx-indicator="#protected-loading"
 {% endblock %}
 
-{# ─── SKELETON FALLBACK (Shown while HTMX fetches) ─── #}
-{% block protected_content %}
+{# ─── SKELETON (replaces base's generic one while HTMX fetches) ─── #}
+{% block protected_loading %}
+<div class="flex flex-col gap-5" aria-hidden="true">
+    <div class="space-y-2"><div class="skeleton h-4 w-40"></div><div class="skeleton h-7 w-56"></div></div>
+    <div class="flex gap-4 border-b border-base-300 pb-3"><div class="skeleton h-5 w-20"></div><div class="skeleton h-5 w-24"></div><div class="skeleton h-5 w-16"></div></div>
+    <div class="skeleton h-28 w-full rounded-box"></div>
+    <div class="grid sm:grid-cols-3 gap-px"><div class="skeleton h-28"></div><div class="skeleton h-28"></div><div class="skeleton h-28"></div></div>
+    <div class="skeleton h-64 w-full rounded-box"></div>
+</div>
+{% endblock %}
+
 {# Carried-over filters, picked up by hx-include on first load; replaced by the real form afterwards #}
+{% block protected_content %}
 {% if filters %}
 <form id="stats-filter-form" class="hidden">
-    <input type="hidden" name="searched" value="1">
     {% for name, value in filters.items() %}
     <input type="hidden" name="{{ name }}" value="{{ value }}">
     {% endfor %}
 </form>
 {% endif %}
-<div class="space-y-4">
-    <div class="skeleton h-24 w-full rounded-box"></div>
-    <div class="grid grid-cols-2 md:grid-cols-4 gap-4">
-        <div class="skeleton h-20 w-full rounded-box"></div>
-        <div class="skeleton h-20 w-full rounded-box"></div>
-        <div class="skeleton h-20 w-full rounded-box"></div>
-        <div class="skeleton h-20 w-full rounded-box"></div>
-    </div>
-    <div class="skeleton h-64 w-full rounded-box"></div>
-</div>
 {% endblock %}

@@ -1,7 +1,11 @@
 {# ─── PROJECT CARD ─── #}
-<div class="card bg-base-200 hover:bg-base-300 transition-colors shadow-sm hover:shadow-md cursor-pointer"
+{% set files_url = url_for('show_list_project_files', project_uuid=project.uuid) %}
+{% set chat_url = url_for('chat', username=project.owner_username, script=project.project_name) %}
+{% set ready = project.import_status == 'ready' %}
+{% set toggle_url = url_for('toggle_project_active_htmx', project_uuid=project.uuid) %}
+<article class="card bg-base-100 border border-base-300"
      id="project-card-{{ project.id }}"
-     {% if oob_insert %}hx-swap-oob="afterbegin:#projects-grid"{% endif %}
+     aria-labelledby="project-title-{{ project.id }}"
      {% if project.import_status == 'importing' %}
      hx-get="{{ url_for('get_project_card_htmx', project_uuid=project.uuid) }}"
      hx-trigger="every 3s"
@@ -9,176 +13,144 @@
      hx-swap="outerHTML"
      {% endif %}>
 
-    <div class="card-body p-4">
-        {# ─── HEADER: Status + Actions ─── #}
+    <div class="card-body p-4 gap-3">
+        {# ─── HEADER: title and menu ─── #}
         <div class="flex items-start justify-between gap-2">
-            
-            {# ── CLICKABLE AREA (Title & Badge) ── pro#}
-            <a href="{{url_for('show_list_project_files', project_uuid=project.uuid)}}" class="flex items-center gap-2 min-w-0 hover:opacity-80 transition-opacity">
-                {# Status Badge #}
-                {% if project.import_status == 'importing' %}
-                <span class="badge badge-warning badge-sm pointer-events-none gap-1">
-                    <span class="loading loading-spinner loading-xs"></span>
-                    Importando
-                </span>
-                {% elif project.import_status == 'review' %}
-                <span class="badge badge-info badge-sm pointer-events-none tooltip" data-tip="Un administrador debe revisar los plugins (.py) antes de ejecutarlo">
-                    En revisión
-                </span>
-                {% elif project.import_status == 'error' %}
-                <span class="badge badge-error badge-sm pointer-events-none tooltip" data-tip="{{ project.import_error }}">
-                    Error al importar
-                </span>
-                {% else %}
-                <span class="badge {{ 'badge-success' if project.is_active else 'badge-ghost' }} badge-sm pointer-events-none">
-                    {{ 'Activo' if project.is_active else 'Inactivo' }}
-                </span>
-                {% endif %}
-                <h3 class="card-title text-base truncate pointer-events-none">{{ project.name }}</h3>
-            </a>
-            
-            {# Dropdown Menu (Keeps its normal click behavior) #}
-            <div class="dropdown dropdown-end dropdown-hover">
-                <div tabindex="0" role="button" class="btn btn-ghost btn-xs btn-square">
-                    <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+            <h2 id="project-title-{{ project.id }}" class="font-semibold text-base truncate min-w-0">
+                <a href="{{ files_url }}" class="link link-hover">{{ project.name }}</a>
+            </h2>
+
+            {# ─── MENU (click, not hover: it holds Eliminar) ─── #}
+            <div class="dropdown dropdown-end shrink-0">
+                <div tabindex="0" role="button" class="btn btn-ghost btn-md sm:btn-sm btn-square" aria-label="Más acciones para «{{ project.name }}»">
+                    <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
                         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 5v.01M12 12v.01M12 19v.01M12 6a1 1 0 110-2 1 1 0 010 2zm0 7a1 1 0 110-2 1 1 0 010 2zm0 7a1 1 0 110-2 1 1 0 010 2z" />
                     </svg>
                 </div>
-                <ul tabindex="0" class="dropdown-content z-[1] menu p-2 shadow-lg bg-base-100 rounded-box w-52 border border-base-300">
+                <ul tabindex="0" class="dropdown-content z-[1] menu p-2 shadow-lg bg-base-100 rounded-box w-56 border border-base-300">
+                    {% if ready and project.is_active %}
                     <li>
-                        {# ── UPDATED "ABRIR" LINK ── #}
-                        <a href="{{url_for('show_list_project_files', project_uuid=project.uuid)}}">
-                            <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 7v10a2 2 0 002 2h14a2 2 0 002-2V9a2 2 0 00-2-2h-6l-2-2H5a2 2 0 00-2 2z" />
-                            </svg>
-                            Abrir Archivos
-                        </a>
+                        <button type="button"
+                                @click='navigator.clipboard.writeText(new URL({{ chat_url | string | tojson }}, location.origin).href)
+                                    .then(() => showToast("Enlace de «" + {{ project.name | tojson }} + "» copiado.", "success"))
+                                    .catch(() => showToast("No se pudo copiar el enlace.", "error"))'>Copiar enlace</button>
                     </li>
-                    <li>
-                        <a href="">
-                            <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.066 2.573c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.573 1.066c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.066-2.573c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z" />
-                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
-                            </svg>
-                            Configuración
-                        </a>
-                    </li>
+                    {% endif %}
+                    <li><a href="{{ url_for('show_project_stats', project_uuid=project.uuid) }}">Estadísticas</a></li>
                     {% if project.is_owner %}
-                    <li>
-                        <a role="button" tabindex="0"
-                          hx-patch="{{ url_for('toggle_project_active_htmx', project_uuid=project.uuid) }}">
-                            {% if project.is_active %}
-                            <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M18.364 18.364A9 9 0 005.636 5.636m12.728 12.728A9 9 0 015.636 5.636m12.728 12.728L5.636 5.636" />
-                            </svg>
-                            Desactivar
-                            {% else %}
-                            <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
-                            </svg>
-                            Activar
-                            {% endif %}
-                        </a>
-                    </li>
-                    <li><hr class="my-1"></li>
-                    <li>
-                        <a href="#"
-                           class="text-error"
-                           @click.prevent="document.dispatchEvent(new CustomEvent('openConfirmModal', {
-                               detail: {
-                                   title: 'Eliminar proyecto',
-                                   message: '¿Estás seguro de eliminar este proyecto?',
-                                   confirmLabel: 'Eliminar',
-                                   method: 'DELETE',
-                                   url: '{{ url_for('delete_project_htmx', project_uuid=project.uuid) }}',
-                                   target: '#project-card-{{ project.id }}',
-                                   swap: 'delete'
-                               }
-                           }))">
-                            <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
-                            </svg>
-                            Eliminar
-                        </a>
+                    <li class="border-t border-base-300 mt-1 pt-1">
+                        <button type="button" class="text-error"
+                                @click='document.dispatchEvent(new CustomEvent("openConfirmModal", {
+                                    detail: {
+                                        title: "Eliminar proyecto",
+                                        message: {{ ('¿Eliminar «' ~ project.name ~ '»? El bot dejará de estar disponible. ' ~ ((project.conversations ~ (' conversación registrada se conserva.' if project.conversations == 1 else ' conversaciones registradas se conservan.')) if project.conversations else 'No tiene conversaciones registradas.') ~ ' Podrás recuperarlo después.') | tojson }},
+                                        confirmLabel: "Eliminar",
+                                        method: "DELETE",
+                                        url: {{ url_for('delete_project_htmx', project_uuid=project.uuid) | string | tojson }},
+                                        target: "#project-card-{{ project.id }}",
+                                        swap: "delete"
+                                    }
+                                }))'>Eliminar</button>
                     </li>
                     {% endif %}
                 </ul>
             </div>
         </div>
-        
-        {# ─── DESCRIPTION (Also Clickable) ─── #}
-        <a href="{{url_for('show_list_project_files', project_uuid=project.uuid)}}" class="block mt-1 hover:opacity-80 transition-opacity">
-            {% if project.description %}
-            <p class="text-sm text-base-content/60 line-clamp-2 pointer-events-none">{{ project.description }}</p>
-            {% else %}
-            <p class="text-sm text-base-content/30 italic pointer-events-none">Sin descripción</p>
-            {% endif %}
-        </a>
 
-        <div class="flex flex-wrap items-center gap-2">
-            {% if project.import_status == 'ready' %}
-            <a href="{{ url_for('chat', username=username, script=project.project_name) }}"
-               target="_blank"
-               rel="noopener"
-               class="btn btn-sm btn-primary"
-               title="Ejecutar chatbot">
-                <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M14.752 11.168l-3.197-2.132A1 1 0 0010 9.87v4.263a1 1 0 001.555.832l3.197-2.132a1 1 0 000-1.664z" />
-                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
-                </svg>
-                Ejecutar
-            </a>
-            {% endif %}
-
-            {% if project.is_owner %}
-            <button class="btn btn-sm btn-ghost"
-                    @click="document.dispatchEvent(new CustomEvent('openMemberModal', {
-                        detail: { uuid: '{{ project.uuid }}', name: '{{ project.name }}' }
-                    }))">
-                <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4.354a4 4 0 110 5.292M15 21H3v-1a6 6 0 0112 0v1zm0 0h6v-1a6 6 0 00-9-5.197m13.5-9a2.25 2.25 0 11-4.5 0 2.25 2.25 0 014.5 0z" />
-                </svg>
-                Miembros
-            </button>
-            {% endif %}
-
-            <a href="{{ url_for('show_project_stats', project_uuid=project.uuid) }}"
-               class="btn btn-sm btn-ghost"
-               title="Ver estadísticas de conversaciones">
-                <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z" />
-                </svg>
-                Estadísticas
-            </a>
-
-            <a href="{{ url_for('show_project_filtered_conversations', project_uuid=project.uuid) }}"
-               class="btn btn-sm btn-ghost"
-               title="Ver tabla de conversaciones filtradas">
-                <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 10h18M3 14h18M10 3v18M5 21h14a2 2 0 002-2V5a2 2 0 00-2-2H5a2 2 0 00-2 2v14a2 2 0 002 2z" />
-                </svg>
-                Tabla
-            </a>
+        {# ─── WHO CAN REACH IT: visibility, then team ─── #}
+        <div class="text-sm space-y-1.5">
+            <div class="flex flex-wrap items-center gap-x-2 gap-y-1">
+                {% if project.import_status == 'importing' %}
+                <span class="badge badge-warning badge-sm gap-1"><span class="loading loading-spinner loading-xs"></span>Importando</span>
+                {% elif project.import_status == 'review' %}
+                <span class="badge badge-info badge-sm">En revisión</span>
+                {% elif project.import_status == 'error' %}
+                <span class="badge badge-error badge-sm">Error al importar</span>
+                {% elif project.is_active %}
+                <span class="badge badge-success badge-sm">Publicado</span>
+                <span class="text-base-content/70">cualquier cuenta puede conversar</span>
+                {% else %}
+                <span class="badge badge-ghost badge-sm">Borrador</span>
+                <span class="text-base-content/70">solo tu equipo puede abrirlo</span>
+                {% endif %}
+                {% if project.is_owner and ready %}
+                {% if project.is_active %}
+                <button type="button" class="link link-hover text-base-content/70"
+                        hx-patch="{{ toggle_url }}" hx-swap="none">Pasar a borrador</button>
+                {% else %}
+                <button type="button" class="link font-medium"
+                        @click='document.dispatchEvent(new CustomEvent("openConfirmModal", {
+                            detail: {
+                                title: "Publicar bot",
+                                message: {{ ('«' ~ project.name ~ '» aparecerá en la lista de bots de cualquier persona con cuenta en Chatvoice, y podrá conversar con él. Puedes pasarlo a borrador cuando quieras.') | tojson }},
+                                confirmLabel: "Publicar",
+                                tone: "neutral",
+                                method: "PATCH",
+                                url: {{ toggle_url | string | tojson }},
+                                target: "#project-card-{{ project.id }}",
+                                swap: "none"
+                            }
+                        }))'>Publicar</button>
+                {% endif %}
+                {% endif %}
+            </div>
+            <div class="text-base-content/70">
+                {% if project.is_owner %}
+                <button type="button" class="link link-hover"
+                        aria-label="Equipo de «{{ project.name }}»: {{ project.members ~ (' persona' if project.members == 1 else ' personas') if project.members else 'solo tú' }}. Gestionar miembros"
+                        @click='document.dispatchEvent(new CustomEvent("openMemberModal", {
+                            detail: { uuid: {{ project.uuid | string | tojson }}, name: {{ project.name | tojson }} }
+                        }))'>Equipo: {{ (project.members ~ (' persona' if project.members == 1 else ' personas')) if project.members else 'solo tú' }}</button>
+                {% else %}
+                De {{ project.owner_username }} · puedes {{ 'editar' if project.permission == 'edit' else 'ver' }}
+                {% endif %}
+            </div>
         </div>
 
-        {# ─── FOOTER ─── #}
-        <div class="card-actions justify-between items-center mt-3 pt-3 border-t border-base-300/50">
-            
-            {# Directory Path #}
-            <div class="tooltip tooltip-left" data-tip="{{ project.directory_path }}">
-                <div class="flex items-center gap-1 text-xs text-base-content/50 max-w-[200px]">
-                    <svg xmlns="http://www.w3.org/2000/svg" class="h-3.5 w-3.5 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 7v10a2 2 0 002 2h14a2 2 0 002-2V9a2 2 0 00-2-2h-6l-2-2H5a2 2 0 00-2 2z" />
-                    </svg>
-                    <span class="truncate">{{ project.directory_path }}</span>
-                </div>
-            </div>
-            
-            {# Created Date #}
-            <span class="text-xs text-base-content/40">
-                <time datetime="{{ project.created_at.isoformat() }}" data-local="date">{{ project.created_at.strftime('%d/%m/%Y') }}</time>
-            </span>
+        {# ─── DESCRIPTION ─── #}
+        {% if project.description %}
+        <p class="text-sm text-base-content/70 line-clamp-2">{{ project.description }}</p>
+        {% endif %}
+
+        {# ─── STATUS LINE: what's happening with this bot ─── #}
+        <div class="text-sm tabular-nums" id="project-status-{{ project.id }}">
+            {% if project.import_status == 'importing' %}
+            Clonando el repositorio…
+            {% elif project.import_status == 'review' %}
+            Un administrador debe aprobar sus plugins (.py) antes de que pueda ejecutarse.
+            {% elif project.import_status == 'error' %}
+            <p class="text-error">{{ project.import_error or 'La importación falló.' }}</p>
+            {% if project.is_owner and project.source_url %}
+            <button type="button" class="btn btn-sm btn-outline mt-2"
+                    hx-post="{{ url_for('reimport_project_htmx', project_uuid=project.uuid) }}"
+                    hx-swap="none">Reintentar importación</button>
+            {% endif %}
+            {% elif project.conversations %}
+            {{ project.conversations }} conversaci{{ 'ones' if project.conversations != 1 else 'ón' }}
+            <span class="text-base-content/70">· última
+                <time datetime="{{ project.last_activity.isoformat() }}{{ 'Z' if not project.last_activity.tzinfo }}" data-local="datetime">{{ project.last_activity.strftime('%d/%m/%Y %H:%M') }}</time></span>
+            {% else %}
+            <span class="text-base-content/70">Sin conversaciones todavía</span>
+            {% endif %}
+        </div>
+
+        {# ─── ACTIONS: the author's loop; the next step gets the outline ─── #}
+        {% set busy = project.conversations > 0 %}
+        <div class="card-actions grid grid-cols-3 gap-2 mt-auto">
+            <a href="{{ files_url }}" class="btn btn-md sm:btn-sm sm:text-sm {{ 'btn-ghost' if busy else 'btn-outline' }}">{{ 'Editar' if project.is_owner or project.permission == 'edit' else 'Ver archivos' }}</a>
+            {% if ready %}
+            <a href="{{ chat_url }}" target="_blank" rel="noopener" class="btn btn-md sm:btn-sm sm:text-sm btn-ghost gap-1">
+                Probar
+                <svg xmlns="http://www.w3.org/2000/svg" class="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14" />
+                </svg>
+                <span class="sr-only">(se abre en otra pestaña)</span>
+            </a>
+            {% else %}
+            <button type="button" class="btn btn-md sm:btn-sm sm:text-sm btn-ghost" disabled
+                    aria-describedby="project-status-{{ project.id }}">Probar</button>
+            {% endif %}
+            <a href="{{ url_for('show_project_conversations', project_uuid=project.uuid) }}" class="btn btn-md sm:btn-sm sm:text-sm {{ 'btn-outline' if busy else 'btn-ghost' }}">Conversaciones</a>
         </div>
     </div>
-</div>
-
+</article>

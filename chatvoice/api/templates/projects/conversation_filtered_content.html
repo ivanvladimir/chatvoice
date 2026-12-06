@@ -1,140 +1,75 @@
-{% macro fmt_seconds(value) -%}
-{%- if value is none -%}
-&mdash;
-{%- else -%}
-{%- set total = value | round(1) -%}
-{%- if total >= 3600 -%}
-{{ (total // 3600) | int }}h {{ ((total % 3600) // 60) | int }}m
-{%- elif total >= 60 -%}
-{{ (total // 60) | int }}m {{ (total % 60) | round(0) | int }}s
-{%- else -%}
-{{ total }}s
-{%- endif -%}
-{%- endif -%}
-{%- endmacro %}
+{% import 'projects/_stats_macros.html' as ui with context %}
+{% from 'projects/_stats_macros.html' import fmt_seconds, fmt_num %}
 
-{% set filter_query = {'username_regex': username_regex, 'min_turns': min_turns} | urlencode %}
 
-<div class="space-y-6">
+{% set query = {'username_regex': username_regex, 'min_turns': min_turns} | urlencode %}
 
-    {# ─── HEADER ─── #}
-    <div class="flex items-center justify-between gap-2">
-        <div>
-            <h1 class="text-xl font-semibold">Conversaciones filtradas</h1>
-            <p class="text-sm text-base-content/50">{{ project.name }}</p>
-        </div>
-        <a id="filtered-stats-link" href="{{ url_for('show_project_stats', project_uuid=project.uuid) }}?{{ filter_query }}" class="btn btn-ghost btn-sm gap-1.5">
-            <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z" />
-            </svg>
-            Ver estadísticas
-        </a>
-    </div>
+<div class="flex flex-col gap-5">
 
-    {# ─── FILTER FORM ─── #}
-    <form id="filtered-filter-form"
-          class="card bg-base-200 p-4 gap-3"
+    {{ ui.header(project, 'Conversaciones filtradas') }}
+    {{ ui.nav(project, 'table', histogram_views, query) }}
+
+    {# ─── FILTERS ─── #}
+    <form id="filtered-filter-form" data-stats-form
+          class="border border-base-300 rounded-box"
           hx-post="{{ url_for('project_filtered_conversations_htmx', project_uuid=project.uuid) }}"
           hx-trigger="submit, input delay:400ms"
           hx-target="#filtered-results"
           hx-select="#filtered-results"
           hx-swap="outerHTML"
-          hx-select-oob="#filtered-regex-error,#filtered-title-regex-error,#filtered-value-regex-error,#filtered-stats-link"
-          hx-indicator="#filtered-search-spinner">
+          hx-select-oob="#filtered-username_regex-error,#filtered-doc_title_regex-error,#filtered-value_regex-error"
+          hx-indicator="#filtered-spinner">
+        {% call ui.filter_panel() %}
+        {{ ui.regex_field('filtered', 'username_regex', 'Usuario (expresión regular)', username_regex, regex_error, 'p. ej. ^p0 o \.edu$ (vacío = todos)') }}
+        {{ ui.min_turns_field('filtered', min_turns, default_min_turns) }}
 
-        <div class="grid grid-cols-1 md:grid-cols-3 gap-3 items-start">
-            <div class="form-control md:col-span-2">
-                <label class="label pt-0">
-                    <span class="label-text font-medium">Usuario (expresión regular)</span>
-                </label>
-                <input type="text"
-                       name="username_regex"
-                       value="{{ username_regex }}"
-                       placeholder="p. ej. ^admin_ o \.edu$ (vacío = todos)"
-                       class="input input-bordered w-full font-mono text-sm {{ 'input-error' if regex_error else '' }}" />
-                <div id="filtered-regex-error">
-                    {% if regex_error %}
-                    <label class="label pb-0">
-                        <span class="label-text-alt text-error">Expresión regular inválida: {{ regex_error }}</span>
-                    </label>
-                    {% endif %}
+        {# Value column: a plain choice; the regexes only when asked for #}
+        {% set value_mode = 'default' if value_regex == default_value_regex else ('none' if not value_regex else 'custom') %}
+        <details class="group/value md:col-span-2 border-t border-base-300 pt-3" {% if title_regex_error or value_regex_error or doc_title_regex or value_mode == 'custom' %}open{% endif %}>
+            <summary class="flex items-center gap-2 min-h-11 cursor-pointer list-none [&::-webkit-details-marker]:hidden text-sm font-medium">
+                <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 shrink-0 transition-transform group-open/value:rotate-90" aria-hidden="true" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7" /></svg>
+                Columna «Valor» (sacada de los documentos)
+            </summary>
+            <div class="grid gap-4 md:grid-cols-2 mt-2">
+                <div class="flex flex-col gap-1">
+                    <label for="filtered-value-mode" class="text-sm font-medium">Valor</label>
+                    <select id="filtered-value-mode" class="select w-full max-sm:h-11"
+                            data-value-mode="filtered-value_regex" data-custom-box="filtered-value-custom"
+                            onchange="statsViews.valueMode(this)">
+                        <option value="default" {% if value_mode == 'default' %}selected{% endif %}>Número después de «Puntaje» o «Calificación»</option>
+                        <option value="none" {% if value_mode == 'none' %}selected{% endif %}>Sin columna de valor</option>
+                        <option value="custom" {% if value_mode == 'custom' %}selected{% endif %}>Personalizado (expresión regular)…</option>
+                    </select>
+                    <p class="text-xs text-base-content/70">Del documento más reciente de cada conversación que lo contenga.</p>
+                </div>
+                {{ ui.regex_field('filtered', 'doc_title_regex', 'Solo documentos titulados (expresión regular)', doc_title_regex, title_regex_error, 'p. ej. Evaluación (vacío = cualquiera)') }}
+                <div id="filtered-value-custom" class="md:col-span-2" {% if value_mode != 'custom' and not value_regex_error %}hidden{% endif %}>
+                    {{ ui.regex_field('filtered', 'value_regex', 'Expresión regular del valor', value_regex, value_regex_error, 'p. ej. Nota:\s*(\d+)',
+                                      help='Se toma el primer grupo ( ) o, si no hay, toda la coincidencia. No distingue mayúsculas.',
+                                      default=default_value_regex) }}
                 </div>
             </div>
+        </details>
 
-            <div class="form-control">
-                <label class="label pt-0">
-                    <span class="label-text font-medium">Mínimo de turnos</span>
-                </label>
-                <input type="number"
-                       name="min_turns"
-                       min="0"
-                       value="{{ min_turns }}"
-                       class="input input-bordered w-full" />
-            </div>
-        </div>
-
-        <div class="grid grid-cols-1 md:grid-cols-3 gap-3 items-start">
-            <div class="form-control">
-                <label class="label pt-0">
-                    <span class="label-text font-medium">Título del documento (expresión regular)</span>
-                </label>
-                <input type="text"
-                       name="doc_title_regex"
-                       value="{{ doc_title_regex }}"
-                       placeholder="p. ej. Evaluación (vacío = cualquiera)"
-                       class="input input-bordered w-full font-mono text-sm {{ 'input-error' if title_regex_error else '' }}" />
-                <div id="filtered-title-regex-error">
-                    {% if title_regex_error %}
-                    <label class="label pb-0">
-                        <span class="label-text-alt text-error">Expresión regular inválida: {{ title_regex_error }}</span>
-                    </label>
-                    {% endif %}
-                </div>
-            </div>
-
-            <div class="form-control md:col-span-2">
-                <label class="label pt-0">
-                    <span class="label-text font-medium">Valor a extraer (expresión regular)</span>
-                </label>
-                <input type="text"
-                       name="value_regex"
-                       value="{{ value_regex }}"
-                       placeholder="vacío = sin columna de valor"
-                       class="input input-bordered w-full font-mono text-sm {{ 'input-error' if value_regex_error else '' }}" />
-                <div id="filtered-value-regex-error">
-                    {% if value_regex_error %}
-                    <label class="label pb-0">
-                        <span class="label-text-alt text-error">Expresión regular inválida: {{ value_regex_error }}</span>
-                    </label>
-                    {% else %}
-                    <label class="label pb-0">
-                        <span class="label-text-alt text-base-content/50">Se usa el primer grupo de captura <code>( )</code> o, si no hay, toda la coincidencia; del documento más reciente que coincida. No distingue mayúsculas.</span>
-                    </label>
-                    {% endif %}
-                </div>
-            </div>
-        </div>
-
-        <div class="flex justify-end gap-2">
-            <div class="dropdown dropdown-end">
-                <div tabindex="0" role="button" class="btn btn-ghost btn-sm gap-1.5">
-                    <span id="filtered-download-spinner" class="loading loading-spinner loading-xs hidden"></span>
-                    <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+        <div class="md:col-span-2 flex flex-wrap justify-end gap-2">
+            <details class="dropdown dropdown-end" id="filtered-download" data-close-on-escape>
+                <summary class="btn btn-ghost btn-sm max-sm:min-h-11 gap-1.5 list-none [&::-webkit-details-marker]:hidden">
+                    <span id="filtered-download-spinner" class="loading loading-spinner loading-xs hidden" aria-hidden="true"></span>
+                    <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" aria-hidden="true" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
                     </svg>
                     Descargar tabla
-                </div>
-                <ul tabindex="0" class="dropdown-content menu z-10 p-2 shadow bg-base-100 border border-base-300 rounded-box w-44">
-                    <li><button type="button" onclick="downloadFilteredTable('csv')">CSV (.csv)</button></li>
-                    <li><button type="button" onclick="downloadFilteredTable('txt')">Texto plano (.txt)</button></li>
+                </summary>
+                <ul class="dropdown-content menu z-20 mt-1 p-1 shadow-md bg-base-100 border border-base-300 rounded-box w-48">
+                    <li><button type="button" class="max-sm:min-h-11" onclick="downloadFilteredTable('csv')">CSV (.csv)</button></li>
+                    <li><button type="button" class="max-sm:min-h-11" onclick="downloadFilteredTable('txt')">Texto plano (.txt)</button></li>
                 </ul>
-            </div>
-            <button type="submit" class="btn btn-primary btn-sm gap-1.5">
-                <span id="filtered-search-spinner" class="loading loading-spinner loading-xs hidden"></span>
-                Aplicar filtros
-            </button>
+            </details>
+            {{ ui.form_actions('filtered') }}
         </div>
+        {% endcall %}
     </form>
+    {{ ui.live_region() }}
 
     <script>
         // Downloads the table with the form's current filters. fetch + blob (not a
@@ -143,7 +78,7 @@
             const form = document.getElementById('filtered-filter-form');
             const spinner = document.getElementById('filtered-download-spinner');
             const url = "{{ url_for('export_project_filtered_conversations', project_uuid=project.uuid, fmt='FORMAT') }}".replace('FORMAT', format);
-            document.activeElement?.blur();  // close the dropdown
+            document.getElementById('filtered-download').open = false;
             spinner?.classList.remove('hidden');
             try {
                 const res = await fetch(url, {
@@ -153,7 +88,7 @@
                 });
                 if (!res.ok) {
                     const err = await res.json().catch(() => ({}));
-                    throw new Error(err.detail || 'Error al descargar la tabla');
+                    throw new Error(err.detail || 'No se pudo descargar la tabla. Intenta de nuevo.');
                 }
                 const disposition = res.headers.get('Content-Disposition') || '';
                 const match = disposition.match(/filename="?([^";]+)"?/);
@@ -174,69 +109,88 @@
     </script>
 
     {# ─── CONVERSATIONS TABLE ─── #}
-    <div id="filtered-results">
-    {% if not regex_error %}
-    <div class="card bg-base-200 p-4">
-        <div class="flex items-center justify-between gap-2 mb-3">
+    <div id="filtered-results" class="transition-opacity"
+         data-result-summary="{{ 'Expresión regular inválida; los resultados no se actualizaron' if regex_error else ui.result_summary(rows | length, below_min_turns) }}">
+    {% if regex_error %}
+    {{ ui.regex_error_state('filtered-username_regex') }}
+    {% else %}
+    {% if not rows %}
+    {{ ui.empty_state(username_regex, min_turns, below_min_turns) }}
+    {% else %}
+    <section aria-labelledby="filtered-title" class="flex flex-col gap-2">
+        <div class="flex flex-wrap items-end justify-between gap-2">
             <div>
-                <h2 class="font-medium">Conversaciones (<span id="filtered-conversations-count">{{ rows | length }}</span>)</h2>
+                <h2 id="filtered-title" class="text-base font-semibold">Conversaciones <span class="font-normal text-base-content/70">(<span id="filtered-conversations-count">{{ rows | length }}</span>)</span></h2>
+                {% if below_min_turns %}<p class="text-sm text-base-content/70">{{ ui.hidden_by_min(below_min_turns, min_turns) }}</p>{% endif %}
                 {% if value_summary %}
-                <p class="text-xs text-base-content/50">
-                    Valor: promedio {{ value_summary.avg | round(2) }}
-                    &middot; σ {{ value_summary.std | round(2) if value_summary.std is not none else '—' }}
-                    &middot; min {{ value_summary.min | round(2) }}
-                    &middot; max {{ value_summary.max | round(2) }}
-                    &middot; {{ value_summary.n }} con valor numérico
+                <p class="text-sm text-base-content/70 tabular-nums">
+                    Valor: media {{ '%g' | format(value_summary.avg | round(2)) }}
+                    · mediana {{ '%g' | format(value_summary.median | round(2)) }}
+                    · desv. est. {{ '%g' | format(value_summary.std | round(2)) if value_summary.std is not none else '—' }}
+                    · mín {{ '%g' | format(value_summary.min | round(2)) }}
+                    · máx {{ '%g' | format(value_summary.max | round(2)) }}
+                    · {{ value_summary.n }} con valor numérico
                 </p>
                 {% endif %}
             </div>
-            <input type="text"
-                   id="filtered-table-search"
-                   placeholder="Buscar en la tabla (texto o expresión regular)..."
-                   class="input input-bordered input-sm w-full max-w-sm"
-                   oninput="filterConversationsTable(this.value)" />
+            <div class="w-full sm:max-w-sm">
+                <label for="filtered-table-search" class="sr-only">Buscar en la tabla</label>
+                <input type="search" id="filtered-table-search"
+                       placeholder="Buscar (texto o expresión regular)"
+                       class="input input-sm max-sm:h-11 w-full placeholder:text-base-content/70"
+                       data-search-target="filtered-conversations-tbody" data-search-count="filtered-conversations-count" data-search-note="filtered-table-search-note"
+                       aria-describedby="filtered-table-search-note"
+                       oninput="statsViews.search(this)" />
+                <p id="filtered-table-search-note" class="text-xs text-base-content/80 mt-1" hidden>No es una expresión regular válida; se busca como texto.</p>
+            </div>
         </div>
 
-        <div class="overflow-x-auto">
-            <table class="table table-sm table-zebra">
+        <div class="overflow-x-auto border border-base-300 rounded-box">
+            <table class="table table-sm max-sm:[&_th]:px-1.5 max-sm:[&_td]:px-1.5">
+                <caption class="sr-only">Conversaciones filtradas; los encabezados con flechas ordenan la tabla</caption>
                 <thead>
-                    <tr>
-                        <th>Usuario</th>
-                        <th>Inicio</th>
-                        <th class="text-right">Turnos</th>
-                        <th class="text-right">Usuario</th>
-                        <th class="text-right">Sistema</th>
-                        <th class="text-right">Duración</th>
-                        <th>Etiquetas</th>
-                        <th>Documentos</th>
-                        <th class="text-right">Valor</th>
-                        <th>Conversación</th>
+                    <tr class="text-base-content/80">
+                        {{ ui.sort_header('Participante') }}
+                        {{ ui.sort_header('Inicio', hide_on_phone=True) }}
+                        {{ ui.sort_header('Turnos', 'right') }}
+                        {{ ui.sort_header('Turnos usuario', 'right', hide_on_phone=True) }}
+                        {{ ui.sort_header('Turnos sistema', 'right', hide_on_phone=True) }}
+                        {{ ui.sort_header('Duración', 'right', hide_on_phone=True) }}
+                        <th scope="col" class="max-sm:hidden">Etiquetas</th>
+                        <th scope="col" class="max-sm:hidden">Documentos</th>
+                        {{ ui.sort_header('Valor', 'right') }}
+                        <th scope="col" class="sticky right-0 bg-base-100"><span class="sr-only">Acciones</span></th>
                     </tr>
                 </thead>
                 <tbody id="filtered-conversations-tbody">
                     {% for row in rows %}
-                    <tr id="filtered-conversation-row-{{ row.id }}">
-                        <td class="whitespace-nowrap">
+                    <tr id="filtered-conversation-row-{{ row.id }}" data-row>
+                        <td class="sm:whitespace-nowrap max-sm:break-words" data-sort="{{ row.username }}">
                             {{ row.name }}
-                            <span class="text-base-content/40">@{{ row.username }}</span>
+                            <span class="text-base-content/80 font-mono text-xs">@{{ row.username }}</span>
+                            {# Phones hide the Inicio column: the date comes along here #}
+                            <time class="sm:hidden block text-xs text-base-content/80 tabular-nums" datetime="{{ row.started_at.isoformat() }}" data-local="datetime">{{ row.started_at.strftime('%d/%m/%Y %H:%M') }}</time>
                         </td>
-                        <td class="whitespace-nowrap">
+                        <td class="whitespace-nowrap tabular-nums max-sm:hidden" data-sort="{{ row.started_at.isoformat() }}">
                             <time datetime="{{ row.started_at.isoformat() }}" data-local="datetime">{{ row.started_at.strftime('%d/%m/%Y %H:%M') }}</time>
                         </td>
-                        <td class="text-right">{{ row.turns }}</td>
-                        <td class="text-right">{{ row.user_turns }}</td>
-                        <td class="text-right">{{ row.system_turns }}</td>
-                        <td class="text-right whitespace-nowrap">{{ fmt_seconds(row.duration_seconds) }}</td>
-                        <td>
+                        <td class="text-right tabular-nums" data-sort="{{ row.turns }}">{{ row.turns }}</td>
+                        <td class="text-right tabular-nums max-sm:hidden" data-sort="{{ row.user_turns }}">{{ row.user_turns }}</td>
+                        <td class="text-right tabular-nums max-sm:hidden" data-sort="{{ row.system_turns }}">{{ row.system_turns }}</td>
+                        <td class="text-right whitespace-nowrap tabular-nums max-sm:hidden" data-sort="{{ row.duration_seconds if row.duration_seconds is not none else '' }}">{{ fmt_seconds(row.duration_seconds) }}{% if row.idle_tail %}
+                            <span class="badge badge-xs badge-outline ml-1" title="Se cerró más de 30 min después de su último turno: probablemente quedó una pestaña abierta">sin actividad al final</span>{% endif %}</td>
+                        <td class="max-sm:hidden">
                             {% for tag in row.tags %}
                             <span class="badge badge-sm badge-outline">{{ tag }}</span>
+                            {% else %}
+                            <span class="text-base-content/80">&mdash;</span>
                             {% endfor %}
                         </td>
-                        <td>
+                        <td class="max-sm:hidden">
                             <div class="flex flex-wrap gap-1">
                                 {% for doc in row.documents %}
                                 <button type="button"
-                                        class="badge badge-sm badge-ghost gap-1 hover:badge-primary max-w-[12rem]"
+                                        class="badge badge-sm badge-outline gap-1 hover:badge-primary max-w-[12rem] max-sm:h-8"
                                         title="{{ doc.kind }}: {{ doc.title }}"
                                         @click="document.dispatchEvent(new CustomEvent('openDocumentViewModal', {
                                             detail: { url: '{{ url_for('get_conversation_document_htmx', conversation_uuid=row.uuid, document_id=doc.id) }}' }
@@ -245,98 +199,93 @@
                                     <span class="truncate">{{ doc.title }}</span>
                                 </button>
                                 {% else %}
-                                <span class="text-base-content/30">&mdash;</span>
+                                <span class="text-base-content/80">&mdash;</span>
                                 {% endfor %}
                             </div>
                         </td>
-                        <td class="text-right whitespace-nowrap">
+                        {% set number = row.extracted.value | replace(',', '.') if row.extracted else '' %}
+                        <td class="text-right whitespace-nowrap tabular-nums" data-sort="{{ number }}">
                             {% if row.extracted %}
                             <button type="button"
-                                    class="link link-hover font-medium"
+                                    class="link link-hover font-medium max-sm:min-h-11 min-w-11 text-right"
                                     title="De «{{ row.extracted.doc.title }}» — ver documento"
                                     @click="document.dispatchEvent(new CustomEvent('openDocumentViewModal', {
                                         detail: { url: '{{ url_for('get_conversation_document_htmx', conversation_uuid=row.uuid, document_id=row.extracted.doc.id) }}' }
                                     }))">{{ row.extracted.value }}</button>
                             {% else %}
-                            <span class="text-base-content/30">&mdash;</span>
+                            <span class="text-base-content/80">&mdash;</span>
                             {% endif %}
                         </td>
-                        <td class="whitespace-nowrap">
-                            <a class="link link-hover link-primary inline-flex align-middle"
-                               target="_blank" rel="noopener"
-                               title="Ver conversación"
-                               aria-label="Ver conversación"
-                               href="{{ url_for('conversation_view', conversation_uuid=row.uuid) }}">
-                                <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14" />
-                                </svg>
-                            </a>
-                            {% if row.can_delete %}
-                            <button type="button"
-                                    class="inline-flex ml-2 text-error/40 hover:text-error align-middle"
-                                    title="Eliminar conversación"
-                                    aria-label="Eliminar conversación"
-                                    @click="document.dispatchEvent(new CustomEvent('openConfirmModal', {
-                                        detail: {
-                                            title: 'Eliminar conversación',
-                                            message: '¿Estás seguro de eliminar esta conversación?',
-                                            confirmLabel: 'Eliminar',
-                                            method: 'DELETE',
-                                            url: '{{ url_for('delete_conversation_htmx', conversation_uuid=row.uuid) }}',
-                                            target: '#filtered-conversation-row-{{ row.id }}',
-                                            swap: 'delete'
-                                        }
-                                    }))">
-                                <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
-                                </svg>
-                            </button>
-                            {% endif %}
+                        {# Pinned, so the row menu stays reachable however wide the table is #}
+                        <td class="whitespace-nowrap sticky right-0 bg-base-100">
+                            <div class="flex items-center gap-0.5">
+                                <a class="btn btn-ghost btn-square btn-sm max-sm:size-11 text-[color-mix(in_oklab,var(--color-primary)_50%,black)]"
+                                   target="_blank" rel="noopener"
+                                   title="Ver conversación (pestaña nueva)"
+                                   aria-label="Ver conversación de @{{ row.username }} (se abre en una pestaña nueva)"
+                                   href="{{ url_for('conversation_view', conversation_uuid=row.uuid) }}">
+                                    <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" aria-hidden="true" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14" />
+                                    </svg>
+                                </a>
+                                {% if row.can_delete %}
+                                {# Delete sits behind a menu: deliberate, never one stray tap away #}
+                                <button type="button" popovertarget="row-menu-{{ row.id }}"
+                                        class="btn btn-ghost btn-square btn-sm max-sm:size-11"
+                                        title="Más acciones"
+                                        aria-label="Más acciones para la conversación de @{{ row.username }}">
+                                    <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" aria-hidden="true" fill="currentColor" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.75"/><circle cx="12" cy="12" r="1.75"/><circle cx="19" cy="12" r="1.75"/></svg>
+                                </button>
+                                <div id="row-menu-{{ row.id }}" popover data-row-menu
+                                     class="fixed inset-auto m-0 w-56 p-1 bg-base-100 border border-base-300 rounded-box shadow-md">
+                                    <ul class="menu w-full p-0">
+                                        <li>
+                                            <button type="button" class="text-[color-mix(in_oklab,var(--color-error)_60%,black)] min-h-11"
+                                                    @click="document.getElementById('row-menu-{{ row.id }}').hidePopover();
+                                                            document.dispatchEvent(new CustomEvent('openConfirmModal', {
+                                                        detail: {
+                                                            title: 'Eliminar conversación',
+                                                            message: 'Se borrarán la conversación de @{{ row.username }}, sus {{ row.turns }} turnos y sus documentos. No se puede deshacer.',
+                                                            confirmLabel: 'Eliminar',
+                                                            method: 'DELETE',
+                                                            url: '{{ url_for('delete_conversation_htmx', conversation_uuid=row.uuid) }}',
+                                                            target: '#filtered-conversation-row-{{ row.id }}',
+                                                            swap: 'delete'
+                                                        }
+                                                    }))">
+                                                <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" aria-hidden="true" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
+                                                </svg>
+                                                Eliminar conversación…
+                                            </button>
+                                        </li>
+                                    </ul>
+                                </div>
+                                {% endif %}
+                            </div>
                         </td>
                     </tr>
                     {% endfor %}
-                    <tr id="filtered-conversations-empty" {{ 'hidden' if rows else '' }}>
-                        <td colspan="10" class="text-center text-base-content/40 py-6">
-                            Ninguna conversación cumple los criterios de búsqueda.
-                        </td>
+                    <tr data-empty-row hidden>
+                        <td colspan="10" class="text-center text-base-content/70 py-6">Ninguna conversación coincide con la búsqueda.</td>
                     </tr>
                 </tbody>
             </table>
         </div>
-    </div>
+        <p class="sm:hidden text-xs text-base-content/70">En el teléfono se ocultan inicio, turnos por rol, duración, etiquetas y documentos; la descarga los incluye todos.</p>
+    </section>
 
     <script>
-        function filterConversationsTable(query) {
-            const tbody = document.getElementById('filtered-conversations-tbody');
-            if (!tbody) return;
-
-            let re = null;
-            if (query) {
-                try { re = new RegExp(query, 'i'); } catch (e) { re = null; }
-            }
-
-            tbody.querySelectorAll('tr[id^="filtered-conversation-row-"]').forEach(function (row) {
-                if (!query) { row.hidden = false; return; }
-                const text = row.textContent || '';
-                const match = re ? re.test(text) : text.toLowerCase().includes(query.toLowerCase());
-                row.hidden = !match;
-            });
-        }
-
-        // Keep the header count (and the empty-state row) in sync when a row is
-        // deleted via the confirm modal, which removes it with swap:'delete'.
+        // A deleted row (confirm modal, swap:'delete') updates the count and empty row
         (function () {
             const tbody = document.getElementById('filtered-conversations-tbody');
-            if (!tbody) return;
-            new MutationObserver(function () {
-                const remaining = tbody.querySelectorAll('tr[id^="filtered-conversation-row-"]').length;
-                const count = document.getElementById('filtered-conversations-count');
-                if (count) count.textContent = remaining;
-                const empty = document.getElementById('filtered-conversations-empty');
-                if (empty) empty.hidden = remaining > 0;
-            }).observe(tbody, { childList: true });
+            const search = document.getElementById('filtered-table-search');
+            if (!tbody || !search) return;
+            new MutationObserver(() => statsViews.search(search)).observe(tbody, { childList: true });
         })();
     </script>
     {% endif %}
+    {% endif %}
     </div>
 </div>
+{{ ui.script() }}

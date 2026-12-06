@@ -51,6 +51,19 @@ def derive_project_name_from_git_url(git_url: str) -> str:
     return name
 
 
+def _clone_error_message(stderr: str) -> str:
+    """Plain Spanish for the git failures authors actually hit."""
+    low = stderr.lower()
+    if "not found" in low or "does not exist" in low:
+        return "No encontramos el repositorio. Revisa la URL y que sea público."
+    if "could not read username" in low or "authentication" in low:
+        return "El repositorio es privado o pide contraseña; solo se pueden importar repositorios públicos."
+    if "could not resolve host" in low or "unable to access" in low:
+        return "No pudimos conectar con el servidor del repositorio. Inténtalo de nuevo en un momento."
+    first = next((line for line in stderr.splitlines() if line.strip()), "")
+    return f"git clone falló: {first}"[:300] if first else "git clone falló"
+
+
 async def clone_project_directory(
     username: str,
     project_name: str,
@@ -109,8 +122,7 @@ async def clone_project_directory(
 
     if process.returncode != 0:
         shutil.rmtree(project_dir, ignore_errors=True)
-        message = stderr.decode(errors="replace").strip() or "git clone falló"
-        raise GitImportError(message)
+        raise GitImportError(_clone_error_message(stderr.decode(errors="replace")))
 
     if not (project_dir / "main.yaml").is_file():
         shutil.rmtree(project_dir, ignore_errors=True)
@@ -281,10 +293,8 @@ def list_project_files(
             # Get the path relative to the project root (e.g., "templates/base.html")
             rel_path = f.relative_to(project_dir)
 
-            # Extract just the directory part (e.g., "templates" or ".")
-            dir_name = str(rel_path.parent)
-            if dir_name == ".":
-                dir_name = "./"  # Makes the root directory look clean
+            # Directory part (e.g. "templates"); "" for the project root
+            dir_name = "" if rel_path.parent == Path(".") else str(rel_path.parent)
 
             files.append(
                 {
@@ -295,4 +305,14 @@ def list_project_files(
                 }
             )
 
+    # Root first (main.yaml on top), then the folders a bot is made of, then the rest
+    order = {"": 0, "resources": 1, "content": 2}
+    files.sort(
+        key=lambda f: (
+            order.get(f["dir"], 3 if f["dir"].startswith("templates") else 4),
+            f["dir"],
+            f["name"] != "main.yaml",
+            f["name"].lower(),
+        )
+    )
     return files

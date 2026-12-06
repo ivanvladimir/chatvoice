@@ -13,14 +13,9 @@ from ...crud.projects import crud_projects
 router = APIRouter(prefix="/projects", tags=["projects"])
 
 
-def _carried_filters(username_regex: str | None, min_turns: int | None) -> dict:
+def _carried_filters(**filters) -> dict:
     """Stats filters passed between the stats views as query params."""
-    filters: dict = {}
-    if username_regex is not None:
-        filters["username_regex"] = username_regex
-    if min_turns is not None:
-        filters["min_turns"] = min_turns
-    return filters
+    return {name: value for name, value in filters.items() if value is not None}
 
 
 @router.get("/{project_uuid}/files", response_class=HTMLResponse)
@@ -87,6 +82,8 @@ async def show_project_filtered_conversations(
     ctx: RuntimeContext = Depends(get_default_context),  # Single injection
     username_regex: str | None = Query(None),
     min_turns: int | None = Query(None, ge=0),
+    doc_title_regex: str | None = Query(None),
+    value_regex: str | None = Query(None),
 ):
     """Per-conversation table filtered like the stats view; content loads via HTMX."""
     project = await crud_projects.get(db, uuid=project_uuid)
@@ -100,7 +97,12 @@ async def show_project_filtered_conversations(
             "request": request,
             "project": project,
             # Filters carried over from the sibling stats view, if any
-            "filters": _carried_filters(username_regex, min_turns),
+            "filters": _carried_filters(
+                username_regex=username_regex,
+                min_turns=min_turns,
+                doc_title_regex=doc_title_regex,
+                value_regex=value_regex,
+            ),
         },
     )
 
@@ -113,6 +115,7 @@ async def show_project_stats(
     ctx: RuntimeContext = Depends(get_default_context),  # Single injection
     username_regex: str | None = Query(None),
     min_turns: int | None = Query(None, ge=0),
+    show_turns: str | None = Query(None),
 ):
     project = await crud_projects.get(db, uuid=project_uuid)
     if not project:
@@ -125,7 +128,11 @@ async def show_project_stats(
             "request": request,
             "project": project,
             # Filters carried over from the sibling stats view, if any
-            "filters": _carried_filters(username_regex, min_turns),
+            "filters": _carried_filters(
+                username_regex=username_regex,
+                min_turns=min_turns,
+                show_turns=show_turns,
+            ),
         },
     )
 
@@ -154,7 +161,9 @@ async def show_project_histogram(
             "metric": metric,
             "title": HISTOGRAM_VIEWS[metric]["title"],
             # Filters carried over from the sibling stats view, if any
-            "filters": _carried_filters(username_regex, min_turns),
+            "filters": _carried_filters(
+                username_regex=username_regex, min_turns=min_turns
+            ),
         },
     )
 

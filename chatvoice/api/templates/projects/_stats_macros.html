@@ -1,0 +1,378 @@
+{# ─── Shared pieces of the three stats views (resumen, histogramas, tabla) ─── #}
+
+{# Twins of _fmt_seconds/_fmt_num in conversations.py: "2" not "2.0", "1m" not "1m 0s" #}
+{% macro fmt_seconds(value) -%}
+{%- if value is none -%}
+&mdash;
+{%- else -%}
+{%- set total = value | round(1) -%}
+{%- if total >= 3600 -%}
+{%- set m = ((total % 3600) // 60) | int -%}
+{{ (total // 3600) | int }}h{% if m %} {{ m }}m{% endif %}
+{%- elif total >= 60 -%}
+{%- set t = total | round(0) | int -%}
+{{ t // 60 }}m{% if t % 60 %} {{ t % 60 }}s{% endif %}
+{%- else -%}
+{{ '%g' | format(total) }}s
+{%- endif -%}
+{%- endif -%}
+{%- endmacro %}
+
+{% macro fmt_num(value) -%}
+{%- if value is none -%}
+&mdash;
+{%- else -%}
+{{ '%g' | format(value | round(1)) }}
+{%- endif -%}
+{%- endmacro %}
+
+{% macro header(project, title) %}
+<div class="min-w-0">
+    <nav aria-label="Ruta" class="text-sm text-base-content/80">
+        <a href="{{ url_for('projects_page') }}" class="link link-hover">Proyectos</a>
+        <span aria-hidden="true" class="mx-1">/</span>
+        <a href="{{ url_for('show_project_conversations', project_uuid=project.uuid) }}" class="link link-hover" title="Lista de conversaciones">{{ project.name }}</a>
+    </nav>
+    <h1 class="text-xl sm:text-2xl font-semibold mt-0.5">{{ title }}</h1>
+</div>
+{% endmacro %}
+
+{# Tabs between the views; every link carries the current filters (kept up to date by the script below) #}
+{% macro nav(project, active, histogram_views, query, metric=None) %}
+{% set tab = 'inline-flex items-center gap-1.5 min-h-11 px-3 -mb-px border-b-2 text-sm font-medium transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary' %}
+{% set on = ' border-primary text-base-content' %}
+{% set off = ' border-transparent text-base-content/70 hover:text-base-content hover:border-base-300' %}
+<nav aria-label="Vistas de estadísticas" class="flex items-end gap-1 border-b border-base-300">
+    <a data-stats-link href="{{ url_for('show_project_stats', project_uuid=project.uuid) }}?{{ query }}"
+       class="{{ tab }}{{ on if active == 'summary' else off }}" {% if active == 'summary' %}aria-current="page"{% endif %}>Resumen</a>
+    <details class="dropdown" data-stats-menu>
+        <summary class="{{ tab }}{{ on if active == 'histogram' else off }} cursor-pointer list-none [&::-webkit-details-marker]:hidden" aria-haspopup="menu" title="Flechas ↑ ↓ para recorrer las métricas">
+            Histogramas
+            <svg xmlns="http://www.w3.org/2000/svg" class="h-3.5 w-3.5" aria-hidden="true" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7" /></svg>
+        </summary>
+        <ul class="dropdown-content menu z-20 mt-1 w-72 p-1 bg-base-100 border border-base-300 rounded-box shadow-md">
+            {% for key, view in histogram_views.items() %}
+            <li><a data-stats-link href="{{ url_for('show_project_histogram', project_uuid=project.uuid, metric=key) }}?{{ query }}"
+                   class="max-sm:min-h-11 {{ 'menu-active' if key == metric }}" {% if key == metric %}aria-current="page"{% endif %}>{{ view.title }}</a></li>
+            {% endfor %}
+        </ul>
+    </details>
+    <a data-stats-link href="{{ url_for('show_project_filtered_conversations', project_uuid=project.uuid) }}?{{ query }}"
+       class="{{ tab }}{{ on if active == 'table' else off }}" {% if active == 'table' %}aria-current="page"{% endif %}>Tabla</a>
+</nav>
+{% endmacro %}
+
+{# A regex filter field; its error box is swapped out-of-band after each live filter #}
+{% macro regex_field(prefix, name, label, value, error, placeholder, help=None, default='', class='') %}
+{% set id = prefix ~ '-' ~ name %}
+<div class="flex flex-col gap-1 min-w-0 {{ class }}">
+    <label for="{{ id }}" class="text-sm font-medium">{{ label }}</label>
+    <input id="{{ id }}" type="text" name="{{ name }}" value="{{ value }}"
+           placeholder="{{ placeholder }}"
+           data-default="{{ default }}" data-clear="{{ default }}"
+           data-error-box="{{ id }}-error"
+           aria-describedby="{{ id }}-error{% if help %} {{ id }}-help{% endif %}"
+           {% if error %}aria-invalid="true"{% endif %}
+           autocomplete="off" autocapitalize="off" spellcheck="false"
+           class="input w-full max-sm:h-11 font-mono text-sm placeholder:text-base-content/70 {{ 'input-error' if error }}" />
+    {% if help %}<p id="{{ id }}-help" class="text-xs text-base-content/70">{{ help }}</p>{% endif %}
+    {# Error text darkened for 4.5:1 on white #}
+    <p id="{{ id }}-error" class="text-xs text-[color-mix(in_oklab,var(--color-error)_60%,black)]">{% if error %}Expresión regular inválida: {{ error }}. Para buscar texto tal cual, escribe solo el nombre o pon «\» antes de cada símbolo.{% endif %}</p>
+</div>
+{% endmacro %}
+
+{% macro min_turns_field(prefix, value, default) %}
+<div class="flex flex-col gap-1">
+    <label for="{{ prefix }}-min-turns" class="text-sm font-medium">Mínimo de turnos</label>
+    <input id="{{ prefix }}-min-turns" type="number" name="min_turns" min="0" step="1" inputmode="numeric"
+           value="{{ value }}" data-default="{{ default }}" data-clear="0"
+           aria-describedby="{{ prefix }}-min-turns-help"
+           class="input w-full max-sm:h-11 tabular-nums" />
+    <p id="{{ prefix }}-min-turns-help" class="text-xs text-base-content/70">Las conversaciones más cortas no se cuentan. Por defecto, {{ default }}.</p>
+</div>
+{% endmacro %}
+
+{% macro filter_panel() %}
+<details class="group" data-filters-panel open>
+    <summary class="flex items-center gap-2 min-h-11 px-4 py-2 cursor-pointer list-none [&::-webkit-details-marker]:hidden rounded-box focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary">
+        <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 shrink-0 transition-transform group-open:rotate-90" aria-hidden="true" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7" /></svg>
+        <span class="font-medium">Filtros</span>
+        <span data-filters-summary class="text-sm text-base-content/70 truncate min-w-0"></span>
+    </summary>
+    <div class="px-4 pb-4 pt-1 grid gap-4 md:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">{{ caller() }}</div>
+</details>
+{% endmacro %}
+
+{# "16 más con menos de 10 turnos · incluir todas": the default minimum never hides data silently #}
+{% macro hidden_by_min(below, min_turns) -%}
+{%- if below %}{{ below }} más con menos de {{ min_turns }} {{ 'turno' if min_turns == 1 else 'turnos' }} · <button type="button" class="link" data-min-turns="0">incluir todas</button>{% endif -%}
+{%- endmacro %}
+
+{% macro result_summary(n, below) -%}
+{{ n }}{% if below %} de {{ n + below }}{% endif %} {{ 'conversación' if n + below == 1 else 'conversaciones' }} con estos filtros
+{%- endmacro %}
+
+{% macro form_actions(prefix) %}
+<button type="button" class="btn btn-ghost btn-sm max-sm:min-h-11" data-stats-reset>Restablecer</button>
+<button type="submit" class="btn btn-primary btn-sm max-sm:min-h-11 gap-1.5">
+    <span id="{{ prefix }}-spinner" class="loading loading-spinner loading-xs htmx-indicator" aria-hidden="true"></span>
+    Aplicar filtros
+</button>
+{% endmacro %}
+
+{% macro filters_text(username_regex, min_turns) -%}
+{% if username_regex %}usuarios que coinciden con <code class="font-mono">{{ username_regex }}</code> y {% endif %}al menos {{ min_turns }} {{ 'turno' if min_turns == 1 else 'turnos' }}
+{%- endmacro %}
+
+{% macro empty_state(username_regex, min_turns, below=0) %}
+<div class="border border-base-300 rounded-box px-6 py-10 text-center">
+    <p class="font-medium text-balance">Ninguna conversación cumple estos filtros</p>
+    <p class="text-sm text-base-content/70 mt-1 text-balance">Buscaste {{ filters_text(username_regex, min_turns) }}.{% if below %} Hay {{ below }} con menos turnos.{% endif %}</p>
+    <button type="button" class="btn btn-outline btn-sm max-sm:min-h-11 mt-4" data-stats-reset="clear">Quitar filtros</button>
+</div>
+{% endmacro %}
+
+{# Shown in the results area while a regex is invalid, pointing back to the field #}
+{% macro regex_error_state(field_id) %}
+<p class="border border-base-300 rounded-box px-6 py-8 text-center text-sm text-base-content/80">
+    Corrige la expresión de <a href="#{{ field_id }}" class="link font-medium" onclick="event.preventDefault(); document.getElementById('{{ field_id }}').focus()">Usuario</a> para ver resultados.
+</p>
+{% endmacro %}
+
+{# Announces result counts to screen readers after each live filter #}
+{% macro live_region() %}<p id="stats-live" role="status" class="sr-only"></p>{% endmacro %}
+
+{% macro script() %}
+<script>
+    (() => {
+        // Content is swapped in many times; listeners register once per page
+        if (window.statsViews) return;
+        const FILTERS = ['username_regex', 'min_turns', 'doc_title_regex', 'value_regex', 'show_turns'];
+
+        // After every swap: filters into the URL and every view link, error
+        // borders matching their messages, and the result count announced.
+        function sync() {
+            const form = document.querySelector('[data-stats-form]');
+            if (!form) return;
+            const params = new URLSearchParams(location.search);
+            for (const el of form.elements) {
+                if (!FILTERS.includes(el.name)) continue;
+                // Defaults stay out of the URL; filters this view lacks are kept
+                if (el.value === (el.dataset.default ?? '')) params.delete(el.name);
+                else params.set(el.name, el.value);
+            }
+            const qs = params.toString() ? `?${params}` : '';
+            history.replaceState(history.state, '', location.pathname + qs);
+            document.querySelectorAll('a[data-stats-link]').forEach((a) => {
+                a.href = a.href.split('?')[0] + qs;
+            });
+            form.querySelectorAll('[data-error-box]').forEach((input) => {
+                const bad = !!document.getElementById(input.dataset.errorBox)?.textContent.trim();
+                input.classList.toggle('input-error', bad);
+                if (bad) input.setAttribute('aria-invalid', 'true');
+                else input.removeAttribute('aria-invalid');
+            });
+            const summary = document.querySelector('[data-result-summary]');
+            const live = document.getElementById('stats-live');
+            if (live) live.textContent = summary ? summary.dataset.resultSummary : '';
+
+            // Filter panel: one-line summary; folded on phones so data shows first
+            const panel = form.querySelector('[data-filters-panel]');
+            if (panel) {
+                const value = (name) => form.elements[name]?.value;
+                const parts = [];
+                if (value('min_turns') !== undefined) parts.push(`≥ ${value('min_turns')} turnos`);
+                if (value('username_regex')) parts.push(`usuario: ${value('username_regex')}`);
+                if (value('doc_title_regex')) parts.push(`documento: ${value('doc_title_regex')}`);
+                panel.querySelector('[data-filters-summary]').textContent = parts.join(' · ');
+                const invalid = !!form.querySelector('[aria-invalid="true"]');
+                if (!panel.dataset.ready) {
+                    panel.dataset.ready = '1';
+                    panel.open = matchMedia('(min-width: 640px)').matches || invalid;
+                } else if (invalid) panel.open = true;
+            }
+            form.querySelectorAll('[data-value-mode]').forEach((select) => statsViews.syncValueMode(select));
+            if (window.statsFocusNext) {
+                document.getElementById(window.statsFocusNext)?.focus();
+                window.statsFocusNext = null;
+            }
+        }
+        document.addEventListener('htmx:afterSettle', sync);
+
+        // While a filter runs, the old results are dimmed and marked busy
+        const resultsOf = (elt) => elt?.matches?.('[data-stats-form]') && document.querySelector(elt.getAttribute('hx-target'));
+        document.addEventListener('htmx:beforeRequest', (e) => {
+            const results = resultsOf(e.detail.elt);
+            if (!results) return;
+            results.setAttribute('aria-busy', 'true');
+            results.style.opacity = '0.55';
+        });
+        document.addEventListener('htmx:afterRequest', (e) => {
+            const results = resultsOf(e.detail.elt);
+            if (!results) return;
+            results.removeAttribute('aria-busy');
+            results.style.opacity = '';
+        });
+
+        document.addEventListener('click', (e) => {
+            // "Restablecer" puts the defaults back; "Quitar filtros" also drops the minimum
+            const reset = e.target.closest('[data-stats-reset]');
+            const form = document.querySelector('[data-stats-form]');
+            if (reset && form) {
+                const clear = reset.dataset.statsReset === 'clear';
+                form.querySelectorAll('[data-default]').forEach((el) => {
+                    el.value = clear ? el.dataset.clear : el.dataset.default;
+                });
+                form.requestSubmit();
+            }
+            // "incluir todas": drop the minimum turn count
+            const include = e.target.closest('[data-min-turns]');
+            if (include && form?.elements.min_turns) {
+                form.elements.min_turns.value = include.dataset.minTurns;
+                form.requestSubmit();
+            }
+            document.querySelectorAll('details[data-stats-menu][open]').forEach((d) => {
+                if (!d.contains(e.target)) d.open = false;
+            });
+        });
+        document.addEventListener('keydown', (e) => {
+            // Arrow keys walk the Histogramas menu (opening it from its tab)
+            const menu = e.target.closest?.('details[data-stats-menu]');
+            if (menu && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
+                e.preventDefault();
+                menu.open = true;
+                const links = [...menu.querySelectorAll('a')];
+                const i = links.indexOf(document.activeElement);
+                const next = e.key === 'ArrowDown' ? (i + 1) % links.length : (i <= 0 ? links.length - 1 : i - 1);
+                links[next].focus();
+                return;
+            }
+            if (e.key !== 'Escape') return;
+            document.querySelectorAll('details[data-stats-menu][open], details[data-close-on-escape][open]').forEach((d) => {
+                d.open = false;
+                d.querySelector('summary')?.focus();
+            });
+        });
+
+        // Row menus are popovers (top layer, so the scrolling table can't clip
+        // them), placed under their button when they open.
+        document.addEventListener('toggle', (e) => {
+            const menu = e.target;
+            if (!(menu instanceof HTMLElement) || !menu.matches('[data-row-menu]') || e.newState !== 'open') return;
+            const r = document.querySelector(`[popovertarget="${menu.id}"]`).getBoundingClientRect();
+            const below = r.bottom + 4 + menu.offsetHeight <= innerHeight;
+            menu.style.top = `${below ? r.bottom + 4 : r.top - 4 - menu.offsetHeight}px`;
+            menu.style.left = `${Math.max(8, r.right - menu.offsetWidth)}px`;
+        }, true);
+        addEventListener('scroll', () => {
+            document.querySelectorAll('[data-row-menu]:popover-open').forEach((m) => m.hidePopover());
+        }, true);
+
+        window.statsViews = {
+            // Client-side search over the rendered rows; keeps "n de N" and the empty row
+            // honest. Tables with data-limit show that many rows until "Mostrar más".
+            search(input) {
+                const tbody = document.getElementById(input.dataset.searchTarget);
+                if (!tbody) return;
+                const rows = [...tbody.querySelectorAll('tr[data-row]')];
+                const q = input.value.trim();
+                let re = null;
+                if (q) { try { re = new RegExp(q, 'i'); } catch { re = null; } }
+                // An invalid expression is searched as plain text, and says so
+                const note = document.getElementById(input.dataset.searchNote);
+                if (note) note.hidden = !(q && !re);
+                input.classList.toggle('input-warning', !!(q && !re));
+                const limit = Number(tbody.dataset.limit) || Infinity;
+                let matches = 0;
+                rows.forEach((row) => {
+                    const text = row.textContent;
+                    const ok = !q || (re ? re.test(text) : text.toLowerCase().includes(q.toLowerCase()));
+                    if (ok) matches++;
+                    row.hidden = !ok || (!q && matches > limit);
+                });
+                const count = document.getElementById(input.dataset.searchCount);
+                if (count) count.textContent = q ? `${matches} de ${rows.length}` : rows.length;
+                const empty = tbody.querySelector('[data-empty-row]');
+                if (empty) empty.hidden = matches > 0;
+                const more = document.querySelector(`[data-more-for="${tbody.id}"]`);
+                if (more) {
+                    const left = q ? 0 : Math.max(0, rows.length - limit);
+                    more.hidden = left === 0;
+                    more.querySelector('[data-left]').textContent = left;
+                }
+            },
+
+            more(button) {
+                const tbody = document.getElementById(button.dataset.moreFor);
+                tbody.dataset.limit = (Number(tbody.dataset.limit) || 0) + Number(button.dataset.step || 50);
+                const input = document.querySelector(`[data-search-target="${tbody.id}"]`);
+                if (input) statsViews.search(input);
+            },
+
+            // Long turn texts are clamped to two lines; a tap or Enter shows them whole
+            toggleText(button) {
+                const open = button.getAttribute('aria-expanded') === 'true';
+                button.setAttribute('aria-expanded', String(!open));
+                button.classList.toggle('line-clamp-2', open);
+            },
+
+            // "Valor a extraer": presets in words, the regex only for "personalizado"
+            valueMode(select) {
+                const input = document.getElementById(select.dataset.valueMode);
+                if (select.value === 'default') input.value = input.dataset.default;
+                else if (select.value === 'none') input.value = '';
+                document.getElementById(select.dataset.customBox).hidden = select.value !== 'custom';
+                if (select.value === 'custom') input.focus();
+            },
+            syncValueMode(select) {
+                const input = document.getElementById(select.dataset.valueMode);
+                const box = document.getElementById(select.dataset.customBox);
+                if (box.hidden || select.value !== 'custom') {
+                    select.value = input.value === input.dataset.default ? 'default' : input.value === '' ? 'none' : 'custom';
+                }
+                box.hidden = select.value !== 'custom' && input.getAttribute('aria-invalid') !== 'true';
+            },
+
+            // Sortable columns: cells may carry data-sort (numbers); empty values go last
+            sort(button) {
+                const th = button.closest('th');
+                const table = th.closest('table');
+                const index = [...th.parentNode.children].indexOf(th);
+                const dir = th.getAttribute('aria-sort') === 'ascending' ? 'descending' : 'ascending';
+                table.querySelectorAll('th[aria-sort]').forEach((h) => h.removeAttribute('aria-sort'));
+                th.setAttribute('aria-sort', dir);
+                const key = (row) => {
+                    const cell = row.children[index];
+                    const raw = (cell?.dataset.sort ?? cell?.textContent ?? '').trim();
+                    if (raw === '' || raw === '—') return null;
+                    return cell?.dataset.sort !== undefined && !isNaN(Number(raw)) ? Number(raw) : raw.toLowerCase();
+                };
+                const sign = dir === 'ascending' ? 1 : -1;
+                const tbody = table.tBodies[0];
+                const rows = [...tbody.querySelectorAll('tr[data-row]')];
+                rows.sort((a, b) => {
+                    const x = key(a), y = key(b);
+                    if (x === null) return y === null ? 0 : 1;
+                    if (y === null) return -1;
+                    return sign * (typeof x === 'number' && typeof y === 'number' ? x - y : String(x).localeCompare(String(y), 'es'));
+                });
+                const empty = tbody.querySelector('[data-empty-row]');
+                rows.forEach((row) => tbody.insertBefore(row, empty));
+                // Re-apply search and paging to the new order
+                const input = document.querySelector(`[data-search-target="${tbody.id}"]`);
+                if (input) statsViews.search(input);
+            },
+        };
+    })();
+</script>
+{% endmacro %}
+
+{% macro sort_header(label, align='left', title=None, hide_on_phone=False) %}
+<th scope="col" class="{{ 'text-right' if align == 'right' }} {{ 'max-sm:hidden' if hide_on_phone }}">
+    <button type="button" class="inline-flex items-center gap-1 max-sm:min-h-11 font-semibold hover:text-base-content {{ 'flex-row-reverse' if align == 'right' }}"
+            onclick="statsViews.sort(this)" {% if title %}title="{{ title }}"{% endif %}>
+        {{ label }}
+        <svg xmlns="http://www.w3.org/2000/svg" class="h-3 w-3 opacity-60" aria-hidden="true" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 9l4-4 4 4m0 6l-4 4-4-4" /></svg>
+    </button>
+</th>
+{% endmacro %}

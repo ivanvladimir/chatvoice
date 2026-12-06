@@ -1,38 +1,81 @@
 {# ─── THIS IS A PARTIAL, NO EXTENDS BASE.HTML ─── #}
 {# Read-only transcript: mirrors chatbot_interface.html's visual language, no WS/input. #}
+{% set project = conversation.project %}
+{% set bot_name = project.name if project else conversation.script_name %}
 <div class="max-w-5xl mx-auto">
-    <div class="flex items-center justify-between px-4 py-3 border-b border-base-300 bg-base-200/50 rounded-t-2xl">
+    {# ─── BREADCRUMB ─── #}
+    <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+        <nav class="breadcrumbs text-sm" aria-label="Ruta">
+            <ul>
+                {% if is_own or not project %}
+                <li><a href="{{ url_for('conversations_page') }}">Mis chats</a></li>
+                {% else %}
+                <li><a href="{{ url_for('show_project_conversations', project_uuid=project.uuid) }}">Conversaciones de {{ project.name }}</a></li>
+                {% endif %}
+                <li aria-current="page" class="truncate">{{ bot_name }}</li>
+            </ul>
+        </nav>
+        {# list order is newest first: "Siguiente" goes to the older one #}
+        <nav class="join" aria-label="Otras conversaciones">
+            {% if newer_uuid %}
+            <a class="join-item btn btn-sm max-sm:min-h-11" href="{{ url_for('conversation_view', conversation_uuid=newer_uuid) }}" rel="prev">‹ Anterior</a>
+            {% else %}
+            <span class="join-item btn btn-sm btn-disabled max-sm:min-h-11" aria-disabled="true">‹ Anterior</span>
+            {% endif %}
+            {% if older_uuid %}
+            <a class="join-item btn btn-sm max-sm:min-h-11" href="{{ url_for('conversation_view', conversation_uuid=older_uuid) }}" rel="next">Siguiente ›</a>
+            {% else %}
+            <span class="join-item btn btn-sm btn-disabled max-sm:min-h-11" aria-disabled="true">Siguiente ›</span>
+            {% endif %}
+        </nav>
+    </div>
+
+    <div class="flex flex-wrap items-start justify-between gap-3 px-4 py-3 border border-base-300 bg-base-200/50 rounded-t-2xl">
         <div class="min-w-0">
-            <h2 class="font-semibold text-sm truncate">{{ conversation.script_name }}</h2>
-            <p class="text-xs text-base-content/50">
-                {% if conversation_user %}@{{ conversation_user.username }} &middot; {% endif %}
+            <h1 class="font-semibold text-lg truncate">
+                {{ bot_name }}
+                {% if not conversation.ended_at %}<span class="badge badge-success badge-sm align-middle ml-1">En curso</span>{% endif %}
+            </h1>
+            <p class="text-sm text-base-content/80">
+                {% if conversation_user and not is_own %}@{{ conversation_user.username }} · {% endif %}
                 <time datetime="{{ conversation.started_at.isoformat() }}" data-local="datetime">{{ conversation.started_at.strftime('%d/%m/%Y %H:%M') }}</time>
-                {% if conversation.ended_at %} &ndash; <time datetime="{{ conversation.ended_at.isoformat() }}" data-local="time">{{ conversation.ended_at.strftime('%H:%M') }}</time>{% endif %}
+                · {{ conversation.turn_count }} {{ 'mensaje' if conversation.turn_count == 1 else 'mensajes' }}
+                {% if conversation.duration_label %} · {{ conversation.duration_label }}{% endif %}
+            </p>
+            <p class="text-xs text-base-content/80 mt-1">
+                {% if project %}Visible para {{ 'ti y ' if is_own else 'quien conversó y ' }}el equipo de «{{ project.name }}».{% else %}Visible solo para ti.{% endif %}
             </p>
         </div>
-        <span class="badge {{ 'badge-ghost' if conversation.ended_at else 'badge-success' }} badge-sm shrink-0">
-            {{ 'Finalizada' if conversation.ended_at else 'En curso' }}
-        </span>
+        {% if project %}
+        <div class="flex flex-wrap gap-2 shrink-0">
+            {% if can_annotate %}
+            <a href="{{ url_for('show_project_conversations', project_uuid=project.uuid) }}" class="btn btn-ghost btn-sm">Ver proyecto</a>
+            {% endif %}
+            <a href="{{ url_for('chat', username=project.owner_username, script=project.project_name) }}" class="btn btn-primary btn-sm">Volver a conversar</a>
+        </div>
+        {% endif %}
     </div>
 
+    {% if can_annotate %}
     {# ─── TAGS ─── #}
-    <div class="px-4 py-2 bg-base-100 border-b border-base-300">
+    <div class="px-4 py-2 bg-base-100 border-x border-b border-base-300">
         {% include "user/_conversation_tags.html" %}
     </div>
+    {% endif %}
 
-    <div class="flex flex-col lg:flex-row bg-base-100">
-        {# ─── CHAT ─── #}
-        <div class="flex-1 min-w-0 p-4 space-y-4 max-h-[65vh] overflow-y-auto">
+    <div class="flex flex-col lg:flex-row items-start bg-base-100 border-x border-b border-base-300 rounded-b-2xl">
+        {# ─── CHAT (page scroll, not a nested scroll box) ─── #}
+        <div class="w-full lg:flex-1 min-w-0 p-4 space-y-4">
             {% if not turns %}
-            <p class="text-center text-base-content/40 py-8">Esta conversación no tiene mensajes.</p>
+            <p class="text-center text-base-content/70 py-8">Esta conversación no tiene mensajes.</p>
             {% endif %}
 
             {% for turn in turns %}
                 {% if turn.role == 'user' %}
                 <div class="chat chat-end">
-                    <div class="chat-header opacity-50 text-xs mb-1">
-                        <time class="text-xs opacity-50" datetime="{{ turn.created_at.isoformat() }}" data-local="time">{{ turn.created_at.strftime('%H:%M') }}</time>
-                        {% if conversation_user %}{{ conversation_user.name }}{% endif %}
+                    <div class="chat-header text-xs text-base-content/70 mb-1">
+                        {{ conversation_user.name if conversation_user else 'Participante' }}
+                        <time datetime="{{ turn.created_at.isoformat() }}" data-local="time">{{ turn.created_at.strftime('%H:%M') }}</time>
                     </div>
                     <div class="chat-bubble chat-bubble-primary">
                         <p class="whitespace-pre-wrap break-words">{{ turn.text }}</p>
@@ -40,14 +83,14 @@
                 </div>
                 {% else %}
                 <div class="chat chat-start">
-                    <div class="chat-image avatar placeholder">
+                    <div class="chat-image avatar avatar-placeholder" aria-hidden="true">
                         <div class="bg-neutral text-neutral-content w-8 rounded-full">
-                            <span class="text-xs font-bold">S</span>
+                            <span class="text-xs font-bold">{{ bot_name[:1] | upper }}</span>
                         </div>
                     </div>
-                    <div class="chat-header opacity-50 text-xs mb-1">
-                        Sistema
-                        <time class="text-xs opacity-50" datetime="{{ turn.created_at.isoformat() }}" data-local="time">{{ turn.created_at.strftime('%H:%M') }}</time>
+                    <div class="chat-header text-xs text-base-content/70 mb-1">
+                        {{ bot_name }}
+                        <time datetime="{{ turn.created_at.isoformat() }}" data-local="time">{{ turn.created_at.strftime('%H:%M') }}</time>
                     </div>
                     <div class="chat-bubble">
                         <div class="whitespace-pre-wrap break-words">{{ turn.html | safe }}</div>
@@ -57,36 +100,37 @@
             {% endfor %}
         </div>
 
+        {% if can_annotate %}
         {# ─── DOCUMENTS ─── #}
-        <div class="lg:w-64 shrink-0 border-t lg:border-t-0 lg:border-l border-base-300 p-4">
+        <datalist id="known-tags">
+            {% for t in known_tags %}<option value="{{ t }}"></option>{% endfor %}
+        </datalist>
+        <datalist id="document-kinds">
+            {% for kind in (conversation.documents | map(attribute='kind') | list + ['resumen', 'sentimiento', 'nota']) | unique %}
+            <option value="{{ kind }}"></option>
+            {% endfor %}
+        </datalist>
+        <aside class="w-full lg:w-72 shrink-0 border-t lg:border-t-0 lg:border-l border-base-300 p-4 lg:sticky lg:top-4" aria-labelledby="documents-heading">
             <div class="flex items-center justify-between mb-2">
-                <span class="text-sm font-medium text-base-content/60">Documentos</span>
+                <h2 id="documents-heading" class="text-sm font-medium">Documentos</h2>
                 <button type="button"
-                        class="btn btn-ghost btn-xs"
+                        class="btn btn-ghost btn-sm"
                         @click="document.dispatchEvent(new CustomEvent('openDocumentModal', {
                             detail: { uuid: '{{ conversation.uuid }}' }
                         }))">
-                    + Añadir
+                    + Documento
                 </button>
             </div>
             <ul class="space-y-1" id="conversation-documents-list-{{ conversation.id }}">
                 {% for doc in conversation.documents %}
                 {% include "user/_conversation_document_item.html" %}
                 {% else %}
-                <li class="text-xs text-base-content/30 italic" id="conversation-documents-empty-{{ conversation.id }}">
+                <li class="text-sm text-base-content/70" id="conversation-documents-empty-{{ conversation.id }}">
                     Sin documentos
                 </li>
                 {% endfor %}
             </ul>
-        </div>
-    </div>
-
-    <div class="flex justify-center py-4 border-t border-base-300 bg-base-200/50 rounded-b-2xl">
-        <button type="button" class="btn btn-ghost btn-sm gap-1.5" onclick="history.back()">
-            <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 19l-7-7m0 0l7-7m-7 7h18" />
-            </svg>
-            Regresar
-        </button>
+        </aside>
+        {% endif %}
     </div>
 </div>

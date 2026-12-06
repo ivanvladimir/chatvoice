@@ -1,127 +1,150 @@
 {# ─── THIS IS A PARTIAL, NO EXTENDS BASE.HTML ─── #}
-<div class="flex flex-col h-full" id="project-files-container" x-data='filesApp({{ project.uuid | string | tojson }})'>
-    
-    <!-- Header -->
-    <div class="flex justify-between items-center mb-6">
-        <h1 class="text-3xl font-bold"><em>{{ project.name }}</em></h1>
-        <div class="flex items-center gap-2">
-            <!-- Download Project ZIP (auth-aware) -->
-            <button class="btn btn-outline btn-sm gap-1.5" 
-                    @click="downloadProjectZip()"
-                    :disabled="downloadingZip"
-                    title="Descargar proyecto completo">
-                <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
-                </svg>
-                <span x-show="!downloadingZip" class="hidden sm:inline">Descargar ZIP</span>
-                <span x-show="downloadingZip" class="hidden sm:inline">Descargando...</span>
+{% set entry_files = ['main.yaml', 'config.toml'] %}
+{% set folder_notes = {'': 'Raíz del proyecto', 'resources': 'Plantillas y prompts', 'content': 'Páginas de contenido'} %}
+<div class="flex flex-col gap-5" id="project-files-container"
+     x-data='filesApp({{ project.uuid | string | tojson }}, {{ allowed_extensions | tojson }})'
+     @keydown.window="onKey($event)">
+
+    <!-- Header: where you are, and the actions -->
+    <div class="flex items-end justify-between gap-3">
+        <div class="min-w-0">
+            <nav aria-label="Ruta" class="text-sm text-base-content/80">
+                <a href="{{ url_for('projects_page') }}" class="link link-hover">Proyectos</a>
+            </nav>
+            <div class="flex items-center gap-2 min-w-0 mt-0.5">
+                <h1 class="text-xl sm:text-2xl font-semibold truncate" title="{{ project.name }}">{{ project.name }}</h1>
+                {% if not can_edit %}<span class="badge badge-ghost badge-sm shrink-0">Solo lectura</span>{% endif %}
+            </div>
+        </div>
+
+        <div class="flex items-center gap-2 shrink-0">
+            {% if can_edit %}
+            <button type="button" class="btn btn-primary btn-sm max-sm:min-h-11 gap-1.5" @click="openAdd()" title="Nuevo archivo (N)">
+                <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" aria-hidden="true" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4" /></svg>
+                Nuevo archivo
+            </button>
+            <button type="button" class="btn btn-outline btn-sm gap-1.5 max-sm:hidden" @click="openUpload()">
+                <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" aria-hidden="true" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12" /></svg>
+                Subir archivos
+            </button>
+            {% endif %}
+            <a href="{{ url_for('show_project_conversations', project_uuid=project.uuid) }}" class="btn btn-ghost btn-sm gap-1.5 max-sm:hidden">
+                <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" aria-hidden="true" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.418-4.03 8-9 8a9.863 9.863 0 01-4.255-.949L3 20l1.395-3.72C3.512 15.042 3 13.574 3 12c0-4.418 4.03-8 9-8s9 3.582 9 8z" /></svg>
+                Conversaciones
+            </a>
+            <button type="button" class="btn btn-ghost btn-sm gap-1.5 max-sm:hidden" @click="downloadProjectZip()" :disabled="downloadingZip">
+                <svg x-show="!downloadingZip" xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" aria-hidden="true" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" /></svg>
                 <span x-show="downloadingZip" class="loading loading-spinner loading-xs"></span>
-            </button>
-            
-            <!-- Upload File -->
-            <button class="btn btn-outline btn-sm gap-1.5" @click="showUploadModal = true">
-                <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12" />
-                </svg>
-                <span class="hidden sm:inline">Subir archivo</span>
-            </button>
-            
-            <!-- Add New File -->
-            <button class="btn btn-primary btn-sm gap-1.5" @click="showAddFileModal = true">
-                <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4" />
-                </svg>
-                <span class="hidden sm:inline">Nuevo archivo</span>
+                Descargar ZIP
             </button>
 
-            <!-- Project Conversations (editor/observer with access) -->
-            <a href="{{ url_for('show_project_conversations', project_uuid=project.uuid) }}"
-               class="btn btn-outline btn-sm gap-1.5" title="Ver conversaciones del proyecto">
-                <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.418-4.03 8-9 8a9.863 9.863 0 01-4.255-.949L3 20l1.395-3.72C3.512 15.042 3 13.574 3 12c0-4.418 4.03-8 9-8s9 3.582 9 8z" />
-                </svg>
-                <span class="hidden sm:inline">Conversaciones</span>
-            </a>
-
-            <!-- Back Button -->
-            <a href="{{ url_for('projects_page') }}" class="btn btn-ghost btn-sm gap-1.5">
-                <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 19l-7-7m0 0l7-7m-7 7h18" />
-                </svg>
-                <span class="hidden md:inline">Regresar</span>
-            </a>
+            <!-- Phones: the secondary actions live in one menu -->
+            <div class="dropdown dropdown-end sm:hidden">
+                <button type="button" tabindex="0" class="btn btn-ghost btn-square min-h-11 size-11" aria-label="Más acciones">
+                    <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" aria-hidden="true" fill="currentColor" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg>
+                </button>
+                <ul tabindex="0" class="dropdown-content menu bg-base-100 rounded-box z-[70] w-56 p-2 shadow-lg border border-base-300">
+                    {% if can_edit %}<li><button type="button" class="min-h-11" @click="openUpload()">Subir archivos</button></li>{% endif %}
+                    <li><a class="min-h-11 flex items-center" href="{{ url_for('show_project_conversations', project_uuid=project.uuid) }}">Conversaciones</a></li>
+                    <li><button type="button" class="min-h-11" @click="downloadProjectZip()" :disabled="downloadingZip">Descargar ZIP</button></li>
+                </ul>
+            </div>
         </div>
     </div>
 
-    <!-- File List Container -->
-    <div class="bg-base-200 rounded-box p-4 flex-1 overflow-x-auto">
-        {% if not files %}
-            <div class="alert alert-warning shadow-lg">
-                <svg xmlns="http://www.w3.org/2000/svg" class="stroke-current shrink-0 h-6 w-6" fill="none" viewBox="0 0 24 24">
-                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-2.5L13.732 4c-.77-.833-1.964-.833-2.732 0L4.082 16.5c-.77.833.192 2.5 1.732 2.5z" />
-                </svg>
-                <span>No supported files (.yaml, .html, .md, .txt) found in this directory.</span>
-            </div>
-        {% else %}
-            <ul class="menu bg-base-100 rounded-box w-full shadow-lg">
-                {% for file in files %}
-                    <li>
-                        <div class="flex justify-between items-center gap-2">
-                            
-                            {# Main clickable area (file link) #}
-                            <a href="{{ url_for('view_project_files_page', project_uuid=project.uuid, filename=file.rel_path) }}" class="flex items-center gap-4 flex-1 min-w-0">
-                                
-                                {# Icon + Name #}
-                                <div class="flex items-center gap-3 min-w-0 flex-1">
-                                    {% if file.name.endswith('.html') %}
-                                        <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 text-orange-400 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 20l4-16m4 4l4 4-4 4M6 16l-4-4 4-4" /></svg>
-                                    {% elif file.name.endswith('.md') %}
-                                        <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 text-blue-400 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" /></svg>
-                                    {% else %}
-                                        <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 text-gray-400 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" /></svg>
-                                    {% endif %}
-                                    <span class="font-medium truncate">{{ file.name }}</span>
-                                </div>
-                                
-                                {# Directory + Size #}
-                                <div class="flex items-center gap-6 shrink-0">
-                                    <div class="tooltip tooltip-left" data-tip="{{ file.dir }}">
-                                        <span class="text-base-content/50 text-xs flex items-center gap-1.5 w-52 truncate font-mono">
-                                            <svg xmlns="http://www.w3.org/2000/svg" class="h-3.5 w-3.5 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 7v10a2 2 0 002 2h14a2 2 0 002-2V9a2 2 0 00-2-2h-6l-2-2H5a2 2 0 00-2 2z" />
-                                            </svg>
-                                            {{ file.dir }}
-                                        </span>
-                                    </div>
-                                    <span class="text-base-content/50 text-xs badge badge-ghost w-24 justify-center">{{ file.size }} b</span>
-                                </div>
-                            </a>
-                            
-                            {# Action buttons #}
-                            <div class="flex items-center gap-1 shrink-0">
-                                <!-- Download (auth-aware) -->
-                                <button class="btn btn-ghost btn-xs btn-square opacity-50 hover:opacity-100 transition-opacity"
-                                        title="Descargar {{ file.name }}"
-                                        @click="downloadFile('{{ file.rel_path }}', '{{ file.name }}')">
-                                    <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
-                                    </svg>
-                                </button>
-                                <!-- Delete (auth-aware) -->
-                                <button class="btn btn-ghost btn-xs btn-square text-error/40 hover:text-error transition-colors"
-                                        title="Eliminar {{ file.name }}"
-                                        @click="deleteFile('{{ file.rel_path }}', '{{ file.name }}')">
-                                    <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
-                                    </svg>
-                                </button>
-                            </div>
-                        </div>
-                    </li>
-                {% endfor %}
-            </ul>
+    {% if not files %}
+    <div class="border border-base-300 rounded-box p-8 text-center">
+        <p class="font-medium">Este proyecto aún no tiene archivos que se puedan editar aquí.</p>
+        <p class="text-sm text-base-content/80 mt-1">Un bot empieza en <code>main.yaml</code>{% if can_edit %}: créalo o sube tus archivos{% endif %}.</p>
+        {% if can_edit %}
+        <div class="flex justify-center gap-2 mt-4">
+            <button type="button" class="btn btn-primary btn-sm max-sm:min-h-11" @click="openAdd('main.yaml')">Crear main.yaml</button>
+            <button type="button" class="btn btn-outline btn-sm max-sm:min-h-11" @click="openUpload()">Subir archivos</button>
+        </div>
         {% endif %}
     </div>
+    {% else %}
+
+    {% if files | length > 15 %}
+    <div>
+        <label for="file-filter" class="sr-only">Filtrar archivos</label>
+        <input id="file-filter" type="search" x-model="q" placeholder="Filtrar por nombre o carpeta" autocomplete="off"
+               class="input input-sm max-sm:input-md w-full sm:w-72">
+    </div>
+    {% endif %}
+
+    <!-- Files, grouped by folder -->
+    <div class="border border-base-300 rounded-box bg-base-100 divide-y divide-base-300">
+        {% for dir, dir_files in groups.items() %}
+        <section aria-labelledby="dir-{{ loop.index }}" x-show="groupVisible($el)">
+            <h2 id="dir-{{ loop.index }}" class="flex items-baseline gap-2 px-4 pt-3 pb-1 text-xs">
+                <span class="font-mono font-semibold text-base-content">{{ dir or '/' }}</span>
+                {% set note = folder_notes.get(dir) or ('Plantillas de la interfaz' if dir.startswith('templates') else '') %}
+                {% if note %}<span class="text-base-content/70">{{ note }}</span>{% endif %}
+            </h2>
+            <ul class="pb-1">
+                {% for file in dir_files %}
+                {% set is_entry = not dir and file.name in entry_files %}
+                <li class="flex items-center gap-1 pr-2 hover:bg-base-200 focus-within:bg-base-200"
+                    data-path="{{ file.rel_path }}" x-show="matches($el.dataset.path)">
+                    <a href="{{ url_for('view_project_files_page', project_uuid=project.uuid, filename=file.rel_path) }}"
+                       class="flex items-center gap-3 flex-1 min-w-0 pl-4 py-2.5 max-sm:py-3">
+                        {% if file.name.endswith('.html') %}
+                        <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 text-warning shrink-0" aria-hidden="true" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 20l4-16m4 4l4 4-4 4M6 16l-4-4 4-4" /></svg>
+                        {% elif file.name.endswith('.md') %}
+                        <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 text-info shrink-0" aria-hidden="true" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" /></svg>
+                        {% else %}
+                        <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 text-base-content/70 shrink-0" aria-hidden="true" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" /></svg>
+                        {% endif %}
+                        <span class="truncate {{ 'font-semibold' if is_entry else 'font-medium' }}">{{ file.name }}</span>
+                        {% if is_entry and file.name == 'main.yaml' %}<span class="badge badge-primary badge-soft badge-sm shrink-0 text-base-content">Inicio del bot</span>{% endif %}
+                        <span class="ml-auto text-xs text-base-content/70 tabular-nums shrink-0 max-sm:hidden">{{ file.size_label }}</span>
+                    </a>
+                    <button type="button" class="btn btn-ghost btn-sm btn-square max-sm:size-11 text-base-content/80 hover:text-base-content"
+                            data-path="{{ file.rel_path }}" data-name="{{ file.name }}"
+                            aria-label="Descargar {{ file.name }}" title="Descargar"
+                            @click="downloadFile($el.dataset.path, $el.dataset.name)">
+                        <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" aria-hidden="true" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" /></svg>
+                    </button>
+                    {% if can_edit %}
+                    <button type="button" class="btn btn-ghost btn-sm btn-square max-sm:size-11 text-base-content/80 hover:text-error"
+                            data-path="{{ file.rel_path }}" data-name="{{ file.name }}" data-entry="{{ 'true' if is_entry else 'false' }}"
+                            aria-label="Eliminar {{ file.name }}" title="Eliminar"
+                            @click="deleteFile($el.dataset.path, $el.dataset.name, $el.dataset.entry === 'true')">
+                        <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" aria-hidden="true" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" /></svg>
+                    </button>
+                    {% endif %}
+                </li>
+                {% endfor %}
+            </ul>
+        </section>
+        {% endfor %}
+    </div>
+    <p x-show="q && !anyVisible()" x-cloak class="-mt-3 text-sm text-base-content/80">Ningún archivo coincide con «<span x-text="q"></span>».</p>
+    {% endif %}
+
+    {% if plugins %}
+    <!-- Plugins: trusted server code, so they're listed but not editable here -->
+    <section aria-labelledby="plugins-title" class="border border-base-300 rounded-box">
+        <div class="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 px-4 pt-3 pb-1">
+            <h2 id="plugins-title" class="text-xs"><span class="font-mono font-semibold">plugins</span> <span class="text-base-content/70">Funciones en Python</span></h2>
+            <p class="text-xs text-base-content/70">Solo lectura: un administrador las revisa antes de que corran.</p>
+        </div>
+        <ul class="pb-1">
+            {% for p in plugins %}
+            <li class="flex items-center gap-3 px-4 py-2.5">
+                <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 text-base-content/70 shrink-0" aria-hidden="true" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 20l4-16m4 4l4 4-4 4M6 16l-4-4 4-4" /></svg>
+                <span class="truncate font-mono text-sm">{{ p }}</span>
+                {% if project.import_status == 'review' %}
+                <span class="badge badge-warning badge-soft badge-sm ml-auto shrink-0 text-base-content">Pendiente de revisión</span>
+                {% else %}
+                <span class="badge badge-success badge-soft badge-sm ml-auto shrink-0 text-base-content">Activo</span>
+                {% endif %}
+            </li>
+            {% endfor %}
+        </ul>
+    </section>
+    {% endif %}
 
     <!-- README (loaded via HTMX if the project has one) -->
     <div id="readme-container"
@@ -132,407 +155,296 @@
          hx-indicator="this">
     </div>
 
-    <!-- ═══════════════ ADD FILE MODAL ═══════════════ -->
-    <dialog class="modal" :class="{ 'modal-open': showAddFileModal }" @click.self="showAddFileModal = false">
+    {% if can_edit %}
+    <!-- ═══════════════ ADD FILE ═══════════════ -->
+    <dialog x-ref="addDialog" class="modal" aria-labelledby="add-title" @close="fileNameError = ''">
         <div class="modal-box">
-            <h3 class="font-bold text-lg flex items-center gap-2">
-                <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 text-primary" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 13h6m-3-3v6m5 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
-                </svg>
-                Nuevo archivo
-            </h3>
-            <p class="py-2 text-base-content/60 text-sm">
-                Crea un archivo vacío. Extensiones soportadas: <code class="badge badge-sm">.yaml</code> <code class="badge badge-sm">.html</code> <code class="badge badge-sm">.md</code> <code class="badge badge-sm">.txt</code>
+            <h3 id="add-title" class="font-bold text-lg">Nuevo archivo</h3>
+            <p class="py-2 text-base-content/80 text-sm">
+                Crea un archivo vacío. Tipos permitidos: <span class="font-mono" x-text="allowedExtensions.join(' ')"></span>
             </p>
-            
+
             <form @submit.prevent="createFile()">
-                <div class="form-control w-full mt-2">
-                    <label class="label">
-                        <span class="label-text font-medium">Nombre del archivo</span>
-                    </label>
-                    <input type="text" 
-                           x-model="newFileName"
-                           placeholder="ej: nuevo-archivo.html" 
-                           class="input input-bordered w-full font-mono" 
-                           :class="{ 'input-error': fileNameError }"
-                           @input="fileNameError = ''"
-                           required />
+                <div class="mt-2">
+                    <label for="new-file-name" class="block text-sm font-medium mb-1">Nombre del archivo</label>
+                    <input id="new-file-name" type="text" x-ref="newFileInput" x-model="newFileName" placeholder="ej: mensajes.yaml"
+                           class="input input-bordered w-full font-mono" :class="{ 'input-error': fileNameError }"
+                           :aria-invalid="!!fileNameError" aria-describedby="add-error"
+                           @input="fileNameError = ''" required />
                 </div>
-                
-                <div class="form-control w-full mt-4">
-                    <label class="label">
-                        <span class="label-text font-medium">Subdirectorio <span class="text-base-content/40">(opcional)</span></span>
-                    </label>
-                    <input type="text" 
-                           x-model="newFileDir"
-                           placeholder="ej: subcarpeta/otra" 
-                           class="input input-bordered w-full font-mono" />
-                    <label class="label">
-                        <span class="label-text-alt text-base-content/40">Dejar vacío para crear en la raíz del proyecto</span>
-                    </label>
+                <div class="mt-4">
+                    <label for="new-file-dir" class="flex justify-between text-sm mb-1"><span class="font-medium">Carpeta</span><span class="text-base-content/70">Opcional</span></label>
+                    <input id="new-file-dir" type="text" x-model="newFileDir" placeholder="ej: resources" list="project-dirs" aria-describedby="new-file-dir-help" class="input input-bordered w-full font-mono" />
+                    <p id="new-file-dir-help" class="text-xs text-base-content/70 mt-1">Vacío para crearlo en la raíz del proyecto.</p>
                 </div>
-                
-                <div x-show="fileNameError" x-cloak class="mt-3">
-                    <div class="alert alert-error alert-sm">
-                        <svg xmlns="http://www.w3.org/2000/svg" class="stroke-current shrink-0 h-5 w-5" fill="none" viewBox="0 0 24 24">
-                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 14l2-2m0 0l2-2m-2 2l-2-2m2 2l2 2m7-2a9 9 0 11-18 0 9 9 0 0118 0z" />
-                        </svg>
-                        <span class="text-sm" x-text="fileNameError"></span>
-                    </div>
-                </div>
-                
+                <datalist id="project-dirs">{% for dir in groups if dir %}<option value="{{ dir }}">{% endfor %}</datalist>
+
+                <p id="add-error" x-show="fileNameError" x-cloak role="alert" class="alert alert-error alert-soft text-base-content text-sm mt-3" x-text="fileNameError"></p>
+
                 <div class="modal-action">
-                    <button type="button" class="btn btn-ghost btn-sm" @click="showAddFileModal = false" :disabled="creatingFile">Cancelar</button>
-                    <button type="submit" class="btn btn-primary btn-sm" :disabled="creatingFile">
+                    <button type="button" class="btn btn-ghost btn-sm max-sm:min-h-11" @click="$refs.addDialog.close()" :disabled="creatingFile">Cancelar</button>
+                    <button type="submit" class="btn btn-primary btn-sm max-sm:min-h-11 min-w-28" :disabled="creatingFile">
                         <span x-show="!creatingFile">Crear archivo</span>
                         <span x-show="creatingFile" class="loading loading-spinner loading-xs"></span>
                     </button>
                 </div>
             </form>
         </div>
-        <form method="dialog" class="modal-backdrop"><button @click="showAddFileModal = false">close</button></form>
+        <form method="dialog" class="modal-backdrop"><button>Cerrar</button></form>
     </dialog>
 
-    <!-- ═══════════════ UPLOAD FILE MODAL ═══════════════ -->
-    <dialog class="modal" :class="{ 'modal-open': showUploadModal }" @click.self="showUploadModal = false">
+    <!-- ═══════════════ UPLOAD ═══════════════ -->
+    <dialog x-ref="uploadDialog" class="modal" aria-labelledby="upload-title" @close="resetUpload()">
         <div class="modal-box">
-            <h3 class="font-bold text-lg flex items-center gap-2">
-                <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 text-primary" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12" />
-                </svg>
-                Subir archivo
-            </h3>
-            <p class="py-2 text-base-content/60 text-sm">
-                Sube uno o varios archivos. Solo se aceptan: <code class="badge badge-sm">.yaml</code> <code class="badge badge-sm">.html</code> <code class="badge badge-sm">.md</code> <code class="badge badge-sm">.txt</code>
+            <h3 id="upload-title" class="font-bold text-lg">Subir archivos</h3>
+            <p class="py-2 text-base-content/80 text-sm">
+                Tipos permitidos: <span class="font-mono" x-text="allowedExtensions.join(' ')"></span>. Hasta 1 MB por archivo.
             </p>
-            
+
             <form @submit.prevent="uploadFiles()">
-                <!-- Target subdirectory -->
-                <div class="form-control w-full mt-2">
-                    <label class="label">
-                        <span class="label-text font-medium">Subdirectorio destino <span class="text-base-content/40">(opcional)</span></span>
-                    </label>
-                    <input type="text" 
-                           x-model="uploadDir"
-                           placeholder="ej: templates"
-                           class="input input-bordered w-full font-mono" 
-                           :class="{ 'input-error': uploadError }"
-                           @input="uploadError = ''" />
-                    <label class="label">
-                        <span class="label-text-alt text-base-content/40">Los archivos se subirán a esta carpeta dentro del proyecto</span>
-                    </label>
+                <div class="mt-2">
+                    <label for="upload-dir" class="flex justify-between text-sm mb-1"><span class="font-medium">Carpeta destino</span><span class="text-base-content/70">Opcional</span></label>
+                    <input id="upload-dir" type="text" x-model="uploadDir" placeholder="ej: resources" list="project-dirs" aria-describedby="upload-dir-help" class="input input-bordered w-full font-mono" />
+                    <p id="upload-dir-help" class="text-xs text-base-content/70 mt-1">Vacío para subirlos a la raíz del proyecto.</p>
                 </div>
 
-                <!-- Drop zone / file picker -->
-                <div class="form-control w-full mt-4"
-                     @dragover.prevent="isDragging = true"
-                     @dragleave.prevent="isDragging = false"
-                     @drop.prevent="handleDrop($event)">
-                    <label class="label">
-                        <span class="label-text font-medium">Archivos</span>
-                    </label>
-                    <div class="border-2 border-dashed rounded-lg p-6 text-center cursor-pointer transition-colors"
-                         :class="isDragging ? 'border-primary bg-primary/5' : 'border-base-300 hover:border-primary/50'"
-                         @click="$refs.fileInput.click()">
-                        <input type="file" 
-                               x-ref="fileInput"
-                               class="hidden"
-                               :accept="allowedExtensions.join(',')"
-                               multiple
-                               @change="handleFileSelect($event)" />
-                        <svg xmlns="http://www.w3.org/2000/svg" class="h-10 w-10 mx-auto text-base-content/30 mb-2" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12" />
-                        </svg>
-                        <p class="text-base-content/50 text-sm">Arrastra archivos aquí o haz clic para seleccionar</p>
-                        <p class="text-base-content/30 text-xs mt-1">.yaml .yml .html .md .txt</p>
-                    </div>
+                <div class="mt-4" @dragover.prevent="isDragging = true" @dragleave.prevent="isDragging = false" @drop.prevent="handleDrop($event)">
+                    <span class="block text-sm font-medium">Archivos</span>
+                    <button type="button" class="w-full mt-1 border-2 border-dashed rounded-box p-6 text-center transition-colors"
+                            :class="isDragging ? 'border-primary bg-primary/5' : 'border-base-300 hover:border-primary/60'"
+                            @click="$refs.fileInput.click()">
+                        <svg xmlns="http://www.w3.org/2000/svg" class="h-9 w-9 mx-auto text-base-content/60 mb-2" aria-hidden="true" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12" /></svg>
+                        <span class="block text-base-content/80 text-sm">Arrastra archivos aquí o elige desde tu equipo</span>
+                    </button>
+                    <input type="file" x-ref="fileInput" class="hidden" :accept="allowedExtensions.join(',')" multiple @change="handleFileSelect($event)" />
                 </div>
 
-                <!-- Selected files list -->
-                <div x-show="selectedFiles.length > 0" class="mt-3 space-y-1 max-h-40 overflow-y-auto">
+                <ul x-show="selectedFiles.length > 0" class="mt-3 space-y-1 max-h-40 overflow-y-auto">
                     <template x-for="(f, i) in selectedFiles" :key="i">
-                        <div class="flex items-center justify-between bg-base-200 rounded px-3 py-1.5 text-sm">
+                        <li class="flex items-center justify-between gap-2 bg-base-200 rounded px-3 py-1.5">
                             <span class="truncate font-mono text-xs" x-text="f.name"></span>
-                            <span class="badge badge-ghost badge-xs" x-text="formatSize(f.size)"></span>
-                        </div>
+                            <span class="text-xs text-base-content/70 tabular-nums" x-text="formatSize(f.size)"></span>
+                        </li>
                     </template>
+                </ul>
+
+                <p x-show="uploadError" x-cloak role="alert" class="alert alert-error alert-soft text-base-content text-sm mt-3" x-text="uploadError"></p>
+
+                <!-- What the server skipped, and why -->
+                <div x-show="skipped.length" x-cloak role="alert" class="alert alert-warning alert-soft text-base-content text-sm mt-3 flex-col items-start gap-1">
+                    <p class="font-medium" x-text="uploadedCount ? `Se subieron ${uploadedCount}; estos no:` : 'No se subió ningún archivo:'"></p>
+                    <ul class="list-disc pl-5">
+                        <template x-for="s in skipped" :key="s"><li class="font-mono text-xs" x-text="s"></li></template>
+                    </ul>
+                    <button type="button" x-show="existing.length" class="btn btn-sm btn-warning mt-1 max-sm:min-h-11" @click="replaceExisting()" :disabled="uploading"
+                            x-text="`Reemplazar ${existing.length === 1 ? 'el que ya existe' : `los ${existing.length} que ya existen`}`"></button>
                 </div>
-                
-                <div x-show="uploadError" x-cloak class="mt-3">
-                    <div class="alert alert-error alert-sm">
-                        <svg xmlns="http://www.w3.org/2000/svg" class="stroke-current shrink-0 h-5 w-5" fill="none" viewBox="0 0 24 24">
-                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 14l2-2m0 0l2-2m-2 2l-2-2m2 2l2 2m7-2a9 9 0 11-18 0 9 9 0 0118 0z" />
-                        </svg>
-                        <span class="text-sm" x-text="uploadError"></span>
-                    </div>
-                </div>
-                
+
                 <div class="modal-action">
-                    <button type="button" class="btn btn-ghost btn-sm" @click="showUploadModal = false" :disabled="uploading">Cancelar</button>
-                    <button type="submit" class="btn btn-primary btn-sm" :disabled="uploading || selectedFiles.length === 0">
+                    <button type="button" class="btn btn-ghost btn-sm max-sm:min-h-11" @click="$refs.uploadDialog.close()" :disabled="uploading" x-text="skipped.length ? 'Cerrar' : 'Cancelar'"></button>
+                    <button type="submit" class="btn btn-primary btn-sm max-sm:min-h-11 min-w-28" :disabled="uploading || selectedFiles.length === 0">
                         <span x-show="!uploading" x-text="`Subir ${selectedFiles.length} archivo${selectedFiles.length !== 1 ? 's' : ''}`"></span>
-                        <span x-show="uploading">Subiendo...</span>
                         <span x-show="uploading" class="loading loading-spinner loading-xs"></span>
                     </button>
                 </div>
             </form>
         </div>
-        <form method="dialog" class="modal-backdrop"><button @click="showUploadModal = false">close</button></form>
+        <form method="dialog" class="modal-backdrop"><button>Cerrar</button></form>
     </dialog>
 
-    <!-- ═══════════════ DELETE CONFIRM MODAL ═══════════════ -->
-    <dialog class="modal modal-bottom sm:modal-middle" :class="{ 'modal-open': showDeleteModal }">
+    <!-- ═══════════════ DELETE ═══════════════ -->
+    <dialog x-ref="deleteDialog" class="modal modal-bottom sm:modal-middle" aria-labelledby="delete-title">
         <div class="modal-box">
-            <h3 class="font-bold text-lg text-error flex items-center gap-2">
-                <svg xmlns="http://www.w3.org/2000/svg" class="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-2.5L13.732 4c-.77-.833-1.964-.833-2.732 0L4.082 16.5c-.77.833.192 2.5 1.732 2.5z" />
-                </svg>
-                Eliminar archivo
-            </h3>
-            <p class="py-4">
-                ¿Estás seguro de eliminar <code class="badge badge-sm" x-text="deleteTarget?.name"></code>?
-                <br><span class="text-base-content/50 text-sm">Esta acción no se puede deshacer.</span>
+            <h3 id="delete-title" class="font-bold text-lg">¿Eliminar <span class="font-mono" x-text="deleteTarget?.path"></span>?</h3>
+            <p x-show="deleteTarget?.entry" class="alert alert-error alert-soft text-base-content text-sm mt-3">
+                El bot deja de funcionar sin este archivo hasta que lo vuelvas a crear.
             </p>
+            <p class="py-3 text-sm text-base-content/80">No se puede deshacer. Si lo necesitas después, descárgalo primero.</p>
             <div class="modal-action">
-                <button class="btn btn-ghost btn-sm" @click="showDeleteModal = false" :disabled="deleting">Cancelar</button>
-                <button class="btn btn-error btn-sm" @click="confirmDelete()" :disabled="deleting">
-                    <span x-show="!deleting">Eliminar</span>
+                <button type="button" class="btn btn-ghost btn-sm max-sm:min-h-11" @click="$refs.deleteDialog.close()" :disabled="deleting" autofocus>Cancelar</button>
+                <button type="button" class="btn btn-error btn-sm max-sm:min-h-11 min-w-28" @click="confirmDelete()" :disabled="deleting">
+                    <span x-show="!deleting" x-text="deleteTarget?.entry ? 'Eliminar de todos modos' : 'Eliminar'"></span>
                     <span x-show="deleting" class="loading loading-spinner loading-xs"></span>
                 </button>
             </div>
-            <form method="dialog" class="modal-backdrop"><button @click="showDeleteModal = false">close</button></form>
         </div>
+        <form method="dialog" class="modal-backdrop"><button>Cerrar</button></form>
     </dialog>
+    {% endif %}
 </div>
 
 <script>
-function filesApp(projectUuid) {
+function filesApp(projectUuid, allowedExtensions) {
     return {
-        projectUuid: projectUuid,
-        
-        // ─── Shared ───
-        allowedExtensions: ['.yaml', '.yml', '.html', '.md', '.txt'],
+        projectUuid,
+        allowedExtensions,
+        q: '',
+        downloadingZip: false,
+        // add
+        newFileName: '', newFileDir: '', fileNameError: '', creatingFile: false,
+        // upload
+        uploadDir: '', uploadError: '', uploading: false, isDragging: false,
+        selectedFiles: [], skipped: [], existing: [], uploadedCount: 0,
+        // delete
+        deleteTarget: null, deleting: false,
+
         _getHeaders(json = true) {
             const h = { 'Authorization': `Bearer ${localStorage.getItem('accessToken')}` };
             if (json) h['Content-Type'] = 'application/json';
             return h;
         },
-        
-        // ─── Download states ───
-        downloadingZip: false,
-        
-        // ─── Add file states ───
-        showAddFileModal: false,
-        newFileName: '',
-        newFileDir: '',
-        fileNameError: '',
-        creatingFile: false,
-        
-        // ─── Upload states ───
-        showUploadModal: false,
-        uploadDir: '',
-        uploadError: '',
-        uploading: false,
-        isDragging: false,
-        selectedFiles: [],
-        
-        // ─── Delete states ───
-        showDeleteModal: false,
-        deleteTarget: null,
-        deleting: false,
-        
-        // ════════════════════════════════════════
-        //  DOWNLOADS (auth-aware via fetch + blob)
-        // ════════════════════════════════════════
+        async _fail(res, fallback) {
+            const err = await res.json().catch(() => ({}));
+            throw new Error(typeof err.detail === 'string' ? err.detail : fallback);
+        },
+        _reload() { document.dispatchEvent(new CustomEvent('reload-protected')); },
+
+        // ─── Filter and keyboard ───
+        matches(path) { return !this.q || path.toLowerCase().includes(this.q.trim().toLowerCase()); },
+        groupVisible(el) { return !this.q || [...el.querySelectorAll('li[data-path]')].some((li) => this.matches(li.dataset.path)); },
+        anyVisible() { return [...this.$root.querySelectorAll('li[data-path]')].some((li) => this.matches(li.dataset.path)); },
+        onKey(e) {
+            if (e.key !== 'n' || e.ctrlKey || e.metaKey || e.altKey || !this.$refs.addDialog) return;
+            if (e.target.closest('input, textarea, select, [contenteditable], dialog[open]')) return;
+            e.preventDefault();
+            this.openAdd();
+        },
+
+        // ─── Downloads (auth-aware via fetch + blob) ───
+        _save(blob, name) {
+            const url = URL.createObjectURL(blob);
+            const a = Object.assign(document.createElement('a'), { href: url, download: name });
+            document.body.appendChild(a); a.click(); a.remove();
+            URL.revokeObjectURL(url);
+        },
         async downloadFile(filePath, filename) {
             try {
-                const res = await fetch(`/api/v1/projects/${this.projectUuid}/files/${filePath}/download`, {
-                    headers: this._getHeaders(false)
-                });
-                if (!res.ok) {
-                    const err = await res.json().catch(() => ({}));
-                    throw new Error(err.detail || 'Error al descargar');
-                }
-                const blob = await res.blob();
-                const url = URL.createObjectURL(blob);
-                const a = document.createElement('a');
-                a.href = url;
-                a.download = filename;
-                document.body.appendChild(a);
-                a.click();
-                a.remove();
-                URL.revokeObjectURL(url);
-            } catch (e) {
-                this._toast(e.message, 'error');
-            }
+                const res = await fetch(`/api/v1/projects/${this.projectUuid}/files/${filePath.split('/').map(encodeURIComponent).join('/')}/download`, { headers: this._getHeaders(false) });
+                if (!res.ok) await this._fail(res, 'No se pudo descargar el archivo.');
+                this._save(await res.blob(), filename);
+            } catch (e) { this._toast(e.message, 'error'); }
         },
-        
         async downloadProjectZip() {
             this.downloadingZip = true;
             try {
-              const res = await fetch(`{{url_for('download_project',project_uuid=project.uuid)}}`, {
-                    headers: this._getHeaders(false)
-                });
-                if (!res.ok) {
-                    const err = await res.json().catch(() => ({}));
-                    throw new Error(err.detail || 'Error al descargar ZIP');
-                }
-                const blob = await res.blob();
-                // Extract filename from Content-Disposition header
-                const disposition = res.headers.get('Content-Disposition') || '';
-                const match = disposition.match(/filename=(?:"([^"]+)"|([^;]+))/);
-                const zipName = match ? (match[1] || match[2]) : 'project.zip';
-                
-                const url = URL.createObjectURL(blob);
-                const a = document.createElement('a');
-                a.href = url;
-                a.download = zipName;
-                document.body.appendChild(a);
-                a.click();
-                a.remove();
-                URL.revokeObjectURL(url);
-            } catch (e) {
-                this._toast(e.message, 'error');
-            } finally {
-                this.downloadingZip = false;
-            }
+                const res = await fetch(`{{ url_for('download_project', project_uuid=project.uuid) }}`, { headers: this._getHeaders(false) });
+                if (!res.ok) await this._fail(res, 'No se pudo descargar el ZIP.');
+                const match = (res.headers.get('Content-Disposition') || '').match(/filename=(?:"([^"]+)"|([^;]+))/);
+                this._save(await res.blob(), match ? (match[1] || match[2]) : 'proyecto.zip');
+            } catch (e) { this._toast(e.message, 'error'); }
+            finally { this.downloadingZip = false; }
         },
-        
-        // ════════════════════════════════════════
-        //  CREATE EMPTY FILE
-        // ════════════════════════════════════════
-        createFile() {
+
+        // ─── Create ───
+        openAdd(name = '') {
+            this.newFileName = name; this.newFileDir = ''; this.fileNameError = '';
+            this.$refs.addDialog.showModal();
+            this.$nextTick(() => this.$refs.newFileInput.focus());
+        },
+        _extOk(name) { return this.allowedExtensions.some((ext) => name.toLowerCase().endsWith(ext)); },
+        async createFile() {
             const name = this.newFileName.trim();
-            if (!name) { this.fileNameError = 'El nombre del archivo es obligatorio'; return; }
-            if (!this.allowedExtensions.some(ext => name.toLowerCase().endsWith(ext))) {
-                this.fileNameError = `Extensión no válida. Usa: ${this.allowedExtensions.join(', ')}`;
-                return;
-            }
-            if (/[<>:"|?*\\]/.test(name)) { this.fileNameError = 'Nombre con caracteres no válidos'; return; }
-            
-            let fullPath = name;
-            if (this.newFileDir.trim()) {
-                const dir = this.newFileDir.trim().replace(/^\/+|\/+$/g, '');
-                if (/[<>:"|?*\\]/.test(dir)) { this.fileNameError = 'Subdirectorio con caracteres no válidos'; return; }
-                fullPath = dir + '/' + name;
-            }
-            
+            if (!name) { this.fileNameError = 'Escribe un nombre de archivo.'; return; }
+            if (!this._extOk(name)) { this.fileNameError = `Ese tipo no se puede crear. Usa: ${this.allowedExtensions.join(', ')}`; return; }
+            if (/[<>:"|?*\\/]/.test(name)) { this.fileNameError = 'El nombre no puede llevar < > : " | ? * \\ ni /. Pon la carpeta en el campo de abajo.'; return; }
+            const dir = this.newFileDir.trim().replace(/^\/+|\/+$/g, '');
+            if (/[<>:"|?*\\]/.test(dir)) { this.fileNameError = 'La carpeta no puede llevar < > : " | ? * ni \\.'; return; }
+
             this.creatingFile = true;
-            this.fileNameError = '';
-            
-            fetch(`{{url_for('create_file',project_uuid=project.uuid)}}`, {
-                method: 'POST',
-                headers: this._getHeaders(),
-                body: JSON.stringify({ path: fullPath })
-            })
-            .then(r => { if (!r.ok) return r.json().then(e => { throw new Error(e.detail || 'Error'); }); return r.json(); })
-            .then(() => {
-                this.showAddFileModal = false;
-                this.newFileName = '';
-                this.newFileDir = '';
-                document.dispatchEvent(new CustomEvent('reload-protected'));
-                this._toast('Archivo creado correctamente', 'success');
-            })
-            .catch(e => { this.fileNameError = e.message; })
-            .finally(() => { this.creatingFile = false; });
+            try {
+                const res = await fetch(`{{ url_for('create_file', project_uuid=project.uuid) }}`, {
+                    method: 'POST', headers: this._getHeaders(), body: JSON.stringify({ path: dir ? `${dir}/${name}` : name }),
+                });
+                if (!res.ok) await this._fail(res, 'No se pudo crear el archivo.');
+                this.$refs.addDialog.close();
+                this._reload();
+                this._toast(`Creado ${dir ? dir + '/' : ''}${name}.`, 'success');
+            } catch (e) { this.fileNameError = e.message; }
+            finally { this.creatingFile = false; }
         },
-        
-        // ════════════════════════════════════════
-        //  UPLOAD FILES
-        // ════════════════════════════════════════
-        handleFileSelect(event) {
-            this._setFiles(Array.from(event.target.files));
-            event.target.value = '';
+
+        // ─── Upload ───
+        openUpload() { this.resetUpload(); this.$refs.uploadDialog.showModal(); },
+        resetUpload() {
+            this.uploadDir = ''; this.uploadError = ''; this.selectedFiles = [];
+            this.skipped = []; this.existing = []; this.uploadedCount = 0; this.isDragging = false;
         },
-        handleDrop(event) {
-            this.isDragging = false;
-            this._setFiles(Array.from(event.dataTransfer.files));
-        },
+        handleFileSelect(event) { this._setFiles(Array.from(event.target.files)); event.target.value = ''; },
+        handleDrop(event) { this.isDragging = false; this._setFiles(Array.from(event.dataTransfer.files)); },
         _setFiles(fileList) {
-            this.uploadError = '';
-            const valid = fileList.filter(f => {
-                const ext = '.' + f.name.split('.').pop().toLowerCase();
-                return this.allowedExtensions.includes(ext);
-            });
-            if (valid.length === 0) {
-                this.uploadError = 'Ningún archivo tiene una extensión permitida.';
-                return;
-            }
-            if (valid.length < fileList.length) {
-                this.uploadError = `${fileList.length - valid.length} archivo(s) ignorado(s) por extensión no permitida.`;
-            }
+            this.uploadError = ''; this.skipped = []; this.existing = [];
+            const valid = fileList.filter((f) => this._extOk(f.name));
+            const rejected = fileList.length - valid.length;
+            if (!valid.length) { this.uploadError = `Ninguno tiene un tipo permitido (${this.allowedExtensions.join(' ')}).`; return; }
+            if (rejected) this.uploadError = `${rejected} archivo${rejected === 1 ? '' : 's'} con tipo no permitido quedó fuera.`;
             this.selectedFiles = valid;
         },
-        
-        uploadFiles() {
-            if (this.selectedFiles.length === 0) return;
-            this.uploading = true;
-            this.uploadError = '';
-            
-            const formData = new FormData();
-            formData.append('directory', this.uploadDir.trim());
-            this.selectedFiles.forEach(f => formData.append('files', f));
-            
-          fetch(`{{url_for('upload_files',project_uuid=project.uuid)}}`, {
-                method: 'POST',
-                headers: { 'Authorization': `Bearer ${localStorage.getItem('accessToken')}` },
-                body: formData
-            })
-            .then(r => { if (!r.ok) return r.json().then(e => { throw new Error(e.detail || 'Error al subir'); }); return r.json(); })
-            .then(data => {
-                this.showUploadModal = false;
-                this.uploadDir = '';
+        async uploadFiles(files = this.selectedFiles, replace = false) {
+            if (!files.length) return;
+            if (!replace) this._lastFiles = files;
+            this.uploading = true; this.uploadError = '';
+            const form = new FormData();
+            form.append('directory', this.uploadDir.trim());
+            if (replace) form.append('replace', 'true');
+            files.forEach((f) => form.append('files', f));
+            try {
+                const res = await fetch(`{{ url_for('upload_files', project_uuid=project.uuid) }}`, {
+                    method: 'POST', headers: this._getHeaders(false), body: form,
+                });
+                if (!res.ok) await this._fail(res, 'No se pudieron subir los archivos.');
+                const data = await res.json();
+                if (data.uploaded_count) this._reload();
+                if (!data.skipped?.length) {
+                    this.$refs.uploadDialog.close();
+                    this._toast(`Subido${data.uploaded_count === 1 ? '' : 's'}: ${data.uploaded_count} archivo${data.uploaded_count === 1 ? '' : 's'}.`, 'success');
+                    return;
+                }
+                // Keep the dialog open so the reasons stay readable
+                this.uploadedCount = (replace ? this.uploadedCount : 0) + data.uploaded_count;
+                this.skipped = data.skipped;
+                this.existing = data.existing || [];
                 this.selectedFiles = [];
-                document.dispatchEvent(new CustomEvent('reload-protected'));
-                const msg = data.uploaded_count != null
-                    ? `${data.uploaded_count} archivo(s) subido(s) correctamente`
-                    : 'Archivos subidos correctamente';
-                this._toast(msg, 'success');
-            })
-            .catch(e => { this.uploadError = e.message; })
-            .finally(() => { this.uploading = false; });
+            } catch (e) { this.uploadError = e.message; }
+            finally { this.uploading = false; }
         },
-        
-        // ════════════════════════════════════════
-        //  DELETE FILE
-        // ════════════════════════════════════════
-        deleteFile(filePath, filename) {
-            this.deleteTarget = { path: filePath, name: filename };
-            this.showDeleteModal = true;
+        _lastFiles: [],
+        replaceExisting() {
+            const names = new Set(this.existing);
+            const files = this._lastFiles.filter((f) => names.has(f.name));
+            this.skipped = this.skipped.filter((s) => !names.has(s.replace(/ \(ya existe\)$/, '')));
+            this.existing = [];
+            this.uploadFiles(files, true);
         },
-        
-        confirmDelete() {
+
+        // ─── Delete ───
+        deleteFile(path, name, entry) {
+            this.deleteTarget = { path, name, entry };
+            this.$refs.deleteDialog.showModal();
+        },
+        async confirmDelete() {
             if (!this.deleteTarget) return;
             this.deleting = true;
-            
-          fetch(`{{url_for('delete_file',project_uuid=project.uuid)}}`, {
-                method: 'DELETE',
-                headers: this._getHeaders(),
-                body: JSON.stringify({ path: this.deleteTarget.path })
-            })
-            .then(r => { if (!r.ok) return r.json().then(e => { throw new Error(e.detail || 'Error al eliminar'); }); return r.json(); })
-            .then(() => {
-                this.showDeleteModal = false;
+            try {
+                const res = await fetch(`{{ url_for('delete_file', project_uuid=project.uuid) }}`, {
+                    method: 'DELETE', headers: this._getHeaders(), body: JSON.stringify({ path: this.deleteTarget.path }),
+                });
+                if (!res.ok) await this._fail(res, 'No se pudo eliminar el archivo.');
+                this.$refs.deleteDialog.close();
+                this._toast(`Eliminado ${this.deleteTarget.path}.`, 'info');
                 this.deleteTarget = null;
-                document.dispatchEvent(new CustomEvent('reload-protected'));
-                this._toast('Archivo eliminado correctamente', 'info');
-            })
-            .catch(e => { this._toast(e.message, 'error'); })
-            .finally(() => { this.deleting = false; });
+                this._reload();
+            } catch (e) { this._toast(e.message, 'error'); }
+            finally { this.deleting = false; }
         },
-        
-        // ════════════════════════════════════════
-        //  HELPERS
-        // ════════════════════════════════════════
+
         formatSize(bytes) {
-            if (bytes < 1024) return bytes + ' b';
-            if (bytes < 1048576) return (bytes / 1024).toFixed(1) + ' Kb';
-            return (bytes / 1048576).toFixed(1) + ' Mb';
+            if (bytes < 1024) return bytes + ' B';
+            if (bytes < 1048576) return (bytes / 1024).toFixed(1) + ' KB';
+            return (bytes / 1048576).toFixed(1) + ' MB';
         },
-        
         _toast(message, type = 'info') {
             if (window.__authApp) window.__authApp.showToast(message, type);
-        }
-    }
+        },
+    };
 }
 </script>

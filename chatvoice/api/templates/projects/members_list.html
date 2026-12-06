@@ -1,41 +1,44 @@
-{# projects/partials/members_list.html #}
-<div id="members-list-container">
-    {% if members %}
-    <ul class="menu menu-md w-full">
+{# projects/members_list.html #}
+<div id="members-list-container" class="max-h-60 overflow-y-auto">
+    {% if error %}
+    <div role="alert" class="alert alert-error mb-3 text-sm">{{ error }}</div>
+    {% endif %}
+    <ul class="divide-y divide-base-300">
+        <li class="flex items-center justify-between gap-3 py-2">
+            <p class="font-medium text-sm truncate min-w-0">{{ owner_username }} (tú)</p>
+            <p class="text-sm text-base-content/70">Propietario</p>
+        </li>
         {% for member in members %}
-        <li>
-            <div class="flex items-center justify-between w-full">
-                <div class="flex items-center gap-3">
-                    <div class="avatar placeholder">
-                        <div class="bg-neutral text-neutral-content rounded-full w-8">
-                            <span class="text-xs">{{ member.username|first|upper }}</span>
-                        </div>
-                    </div>
-                    <div>
-                        <p class="font-medium text-sm">{{ member.username }}</p>
-                        <p class="text-xs opacity-60">{{ "Editor" if member.permission == "edit" else "Visualizador" }}</p>
-                    </div>
-                </div>
-                
-                {# Don't show delete button for the owner #}
-                {% if member.user_id != owner_id %}
-                <button class="btn btn-ghost btn-xs text-error"
-                        hx-delete="{{ url_for('remove_member_htmx', project_uuid=project_uuid, user_id=member.user_id) }}"
-                        hx-target="#members-list-container"
-                        hx-swap="outerHTML"
-                        hx-confirm="¿Seguro que quieres quitar a este miembro?">
-                    <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
-                    </svg>
-                </button>
-                {% endif %}
+        <li class="flex items-center justify-between gap-3 py-2">
+            <p class="font-medium text-sm truncate min-w-0">{{ member.username }}</p>
+            <div class="flex items-center gap-1 shrink-0">
+                <label class="sr-only" for="member-perm-{{ member.user_id }}">Permiso de {{ member.username }}</label>
+                <select id="member-perm-{{ member.user_id }}" name="permission"
+                        class="select select-sm select-ghost w-auto"
+                        hx-patch="{{ url_for('update_member_permission_htmx', project_uuid=project_uuid, user_id=member.user_id) }}"
+                        hx-trigger="change"
+                        hx-swap="none">
+                    <option value="view" {% if member.permission != 'edit' %}selected{% endif %}>Puede ver</option>
+                    <option value="edit" {% if member.permission == 'edit' %}selected{% endif %}>Puede editar</option>
+                </select>
+                <button type="button" class="btn btn-ghost btn-sm text-error"
+                        aria-label="Quitar a {{ member.username }}"
+                        @click='document.dispatchEvent(new CustomEvent("openConfirmModal", {
+                            detail: {
+                                title: "Quitar miembro",
+                                message: {{ (member.username ~ " dejará de ver este proyecto y sus conversaciones.") | tojson }},
+                                confirmLabel: "Quitar",
+                                method: "DELETE",
+                                url: {{ url_for("remove_member_htmx", project_uuid=project_uuid, user_id=member.user_id) | string | tojson }},
+                                target: "#members-list-container",
+                                swap: "none"
+                            }
+                        }))'>Quitar</button>
             </div>
         </li>
         {% endfor %}
     </ul>
-    {% else %}
-    <div class="text-center py-4 text-base-content/50 text-sm">
-        No hay miembros adicionales en este proyecto.
-    </div>
+    {% if not members %}
+    <p class="pt-2 text-sm text-base-content/70">Aún no has añadido a nadie.</p>
     {% endif %}
 </div>

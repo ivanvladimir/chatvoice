@@ -11,39 +11,20 @@ hx-target="this"
 hx-indicator="#protected-loading"
 {% endblock %}
 
-{# ─── SKELETON FALLBACK (Shown while HTMX fetches) ─── #}
-{% block protected_content %}
-<div class="flex flex-col h-full">
-    
-    <!-- Header Skeleton -->
-    <div class="flex justify-between items-center mb-6">
-        <div class="skeleton h-8 w-48"></div>
-        <div class="skeleton h-10 w-32"></div>
+{# ─── SKELETON (replaces base's generic one while HTMX fetches) ─── #}
+{% block protected_loading %}
+<div class="flex flex-col gap-5" aria-hidden="true">
+    <div class="flex justify-between items-end">
+        <div class="space-y-2"><div class="skeleton h-4 w-20"></div><div class="skeleton h-7 w-48"></div></div>
+        <div class="skeleton h-8 w-32"></div>
     </div>
-
-    <!-- List Skeleton -->
-    <div class="bg-base-200 rounded-box p-4 flex-1 space-y-4">
-        <div class="bg-base-100 rounded-lg p-4 flex justify-between items-center">
-            <div class="flex items-center gap-3">
-                <div class="skeleton h-5 w-5 rounded"></div>
-                <div class="skeleton h-4 w-40"></div>
-            </div>
-            <div class="skeleton h-5 w-20"></div>
+    <div class="border border-base-300 rounded-box divide-y divide-base-300">
+        {% for widths in [['w-40', 'w-56', 'w-32'], ['w-36', 'w-44']] %}
+        <div class="px-4 py-3 space-y-3">
+            <div class="skeleton h-3 w-24"></div>
+            {% for w in widths %}<div class="flex items-center gap-3"><div class="skeleton h-5 w-5 rounded"></div><div class="skeleton h-4 {{ w }}"></div></div>{% endfor %}
         </div>
-        <div class="bg-base-100 rounded-lg p-4 flex justify-between items-center">
-            <div class="flex items-center gap-3">
-                <div class="skeleton h-5 w-5 rounded"></div>
-                <div class="skeleton h-4 w-56"></div>
-            </div>
-            <div class="skeleton h-5 w-20"></div>
-        </div>
-        <div class="bg-base-100 rounded-lg p-4 flex justify-between items-center">
-            <div class="flex items-center gap-3">
-                <div class="skeleton h-5 w-5 rounded"></div>
-                <div class="skeleton h-4 w-32"></div>
-            </div>
-            <div class="skeleton h-5 w-20"></div>
-        </div>
+        {% endfor %}
     </div>
 </div>
 {% endblock %}

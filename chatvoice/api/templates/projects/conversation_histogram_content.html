@@ -1,114 +1,93 @@
-<div class="space-y-6">
+{% import 'projects/_stats_macros.html' as ui with context %}
+{% set query = {'username_regex': username_regex, 'min_turns': min_turns} | urlencode %}
 
-    {# ─── HEADER ─── #}
-    <div class="flex items-center justify-between gap-2">
-        <div>
-            <h1 class="text-xl font-semibold">{{ view.title }}</h1>
-            <p class="text-sm text-base-content/50">{{ project.name }}</p>
-        </div>
-        <a id="histogram-back-link" href="{{ url_for('show_project_stats', project_uuid=project.uuid) }}?{{ {'username_regex': username_regex, 'min_turns': min_turns} | urlencode }}" class="btn btn-ghost btn-sm gap-1.5">
-            <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 19l-7-7m0 0l7-7m-7 7h18" />
-            </svg>
-            Ver estadísticas
-        </a>
-    </div>
+<div class="flex flex-col gap-5">
 
-    {# ─── FILTER FORM ─── #}
-    <form id="histogram-filter-form"
-          class="card bg-base-200 p-4 gap-3"
+    {{ ui.header(project, view.title) }}
+    {{ ui.nav(project, 'histogram', histogram_views, query, view.metric) }}
+
+    {# ─── FILTERS ─── #}
+    <form id="histogram-filter-form" data-stats-form
+          class="border border-base-300 rounded-box"
           hx-post="{{ url_for('project_conversation_histogram_htmx', project_uuid=project.uuid, metric=view.metric) }}"
           hx-trigger="submit, input delay:400ms"
           hx-target="#histogram-results"
           hx-select="#histogram-results"
           hx-swap="outerHTML"
-          hx-select-oob="#histogram-back-link,#histogram-regex-error"
+          hx-select-oob="#histogram-username_regex-error"
           hx-indicator="#histogram-spinner">
-
-        <div class="grid grid-cols-1 md:grid-cols-3 gap-3 items-start">
-            <div class="form-control md:col-span-2">
-                <label class="label pt-0">
-                    <span class="label-text font-medium">Usuario (expresión regular)</span>
-                </label>
-                <input type="text"
-                       name="username_regex"
-                       value="{{ username_regex }}"
-                       placeholder="p. ej. ^admin_ o \.edu$ (vacío = todos)"
-                       class="input input-bordered w-full font-mono text-sm {{ 'input-error' if regex_error else '' }}" />
-                <div id="histogram-regex-error">
-                    {% if regex_error %}
-                    <label class="label pb-0">
-                        <span class="label-text-alt text-error">Expresión regular inválida: {{ regex_error }}</span>
-                    </label>
-                    {% endif %}
-                </div>
-            </div>
-
-            <div class="form-control">
-                <label class="label pt-0">
-                    <span class="label-text font-medium">Mínimo de turnos</span>
-                </label>
-                <input type="number"
-                       name="min_turns"
-                       min="0"
-                       value="{{ min_turns }}"
-                       class="input input-bordered w-full" />
-            </div>
-        </div>
-
-        <div class="flex justify-end">
-            <button type="submit" class="btn btn-primary btn-sm gap-1.5">
-                <span id="histogram-spinner" class="loading loading-spinner loading-xs hidden"></span>
-                Aplicar filtros
-            </button>
-        </div>
+        {% call ui.filter_panel() %}
+        {{ ui.regex_field('histogram', 'username_regex', 'Usuario (expresión regular)', username_regex, regex_error, 'p. ej. ^p0 o \.edu$ (vacío = todos)') }}
+        {{ ui.min_turns_field('histogram', min_turns, default_min_turns) }}
+        <div class="md:col-span-2 flex justify-end gap-2">{{ ui.form_actions('histogram') }}</div>
+        {% endcall %}
     </form>
+    {{ ui.live_region() }}
 
-    <div id="histogram-results" class="space-y-6">
-    {% if histogram is not none %}
+    {% set n = cards[0].value | int if cards else 0 %}
+    {% set below = cards[0].below_min_turns if cards else 0 %}
+    <div id="histogram-results" class="flex flex-col gap-5 transition-opacity"
+         data-result-summary="{{ 'Expresión regular inválida; los resultados no se actualizaron' if regex_error else ui.result_summary(n, below) }}">
+    {% if regex_error %}
+    {{ ui.regex_error_state('histogram-username_regex') }}
+    {% elif histogram is not none and not histogram.labels %}
+    {{ ui.empty_state(username_regex, min_turns, below) }}
+    {% elif histogram is not none %}
     {# ─── SUMMARY ─── #}
-    <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+    <dl class="grid {{ 'sm:grid-cols-2' if cards | length == 2 else 'sm:grid-cols-3' }} border border-base-300 rounded-box divide-y sm:divide-y-0 sm:divide-x divide-base-300">
         {% for card in cards %}
-        <div class="stats bg-base-200 shadow-sm">
-            <div class="stat">
-                <div class="stat-title">{{ card.title }}</div>
-                <div class="stat-value text-2xl">{{ card.value }}</div>
-                {% if card.desc %}<div class="stat-desc">{{ card.desc }}</div>{% endif %}
-            </div>
+        <div class="flex flex-col gap-1 p-4">
+            <dt class="text-sm text-base-content/70">{{ card.title }}</dt>
+            <dd class="text-2xl font-semibold tabular-nums">{{ card.value }}{% if card.below_min_turns %}<span class="text-base font-normal text-base-content/70"> de {{ card.total }}</span>{% endif %}</dd>
+            {% if card.below_min_turns %}<dd class="text-sm text-base-content/70 text-pretty">{{ card.below_min_turns }} con menos de {{ min_turns }} turnos · <button type="button" class="link" data-min-turns="0">incluir todas</button></dd>{% endif %}
+            {% if card.desc %}<dd class="text-sm text-base-content/70 tabular-nums text-pretty">{{ card.desc }}</dd>{% endif %}
         </div>
         {% endfor %}
-    </div>
+    </dl>
 
     {# ─── HISTOGRAM ─── #}
-    <div class="card bg-base-200 p-4 gap-3">
-        {% if histogram.labels %}
-        <figure class="bg-white rounded-sm p-4">
-            <div class="relative h-96 w-full">
+    <div class="border border-base-300 rounded-box p-4 flex flex-col gap-3">
+        <figure class="bg-white">
+            <div class="relative h-80 sm:h-96 w-full">
                 <canvas id="{{ chart_id }}"
                         role="img"
-                        aria-label="Histograma: {{ view.x_label }}"></canvas>
+                        aria-label="Histograma: {{ view.x_label }}. Los datos están en la tabla «Ver datos de la figura»."></canvas>
             </div>
+            {% if histogram.overflow %}
+            <figcaption class="text-sm text-base-content/70 mt-2">
+                {% if histogram.overflow == 1 %}1 valor muy alto se agrupa en la última barra («{{ histogram.labels[-1] }}») para no aplastar al resto. La media y el resumen sí lo incluyen.{% else %}{{ histogram.overflow }} valores muy altos se agrupan en la última barra («{{ histogram.labels[-1] }}») para no aplastar al resto. La media y el resumen sí los incluyen.{% endif %}
+            </figcaption>
+            {% endif %}
         </figure>
-        <div class="flex justify-end items-center gap-1">
-            <span class="text-sm text-base-content/50 mr-1">Descargar figura:</span>
-            <button type="button" class="btn btn-ghost btn-sm gap-1.5" data-export="svg">
-                <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
-                </svg>
-                SVG
-            </button>
-            <button type="button" class="btn btn-ghost btn-sm gap-1.5" data-export="pdf">
-                <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
-                </svg>
-                PDF
-            </button>
-            <button type="button" class="btn btn-ghost btn-sm gap-1.5" data-export="png">
-                <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
-                </svg>
-                PNG
-            </button>
+        <div class="flex flex-wrap items-center justify-between gap-2">
+            <details data-close-on-escape class="text-sm">
+                <summary class="cursor-pointer link min-h-11 inline-flex items-center">Ver datos de la figura</summary>
+                <div class="overflow-x-auto mt-2 max-h-80 border border-base-300 rounded-box">
+                    <table class="table table-xs tabular-nums">
+                        <thead><tr class="text-base-content/80">
+                            <th scope="col">Intervalo</th>
+                            {% for s in histogram.series %}<th scope="col" class="text-right">{{ s.name or view.count_noun | capitalize }}</th>{% endfor %}
+                        </tr></thead>
+                        <tbody>
+                            {% for label in histogram.labels %}{% set i = loop.index0 %}
+                            <tr><th scope="row" class="font-normal">{{ label }}</th>
+                                {% for s in histogram.series %}<td class="text-right">{{ s.counts[i] }}</td>{% endfor %}</tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+            </details>
+            <div class="flex items-center gap-1" role="group" aria-label="Descargar figura">
+                <span class="text-sm text-base-content/70 mr-1 max-sm:sr-only">Descargar figura:</span>
+                {% for fmt in ['svg', 'pdf', 'png'] %}
+                <button type="button" class="btn btn-ghost btn-sm max-sm:min-h-11 gap-1.5" data-export="{{ fmt }}">
+                    <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" aria-hidden="true" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
+                    </svg>
+                    {{ fmt | upper }}
+                </button>
+                {% endfor %}
+            </div>
         </div>
         <script>
             (() => {
@@ -137,6 +116,19 @@
                 const xLabel = {{ view.x_label | tojson }};
                 const countNoun = {{ view.count_noun | tojson }};
                 const yLabel = `Frecuencia (${countNoun})`;
+                // Same decimal point as the tables (es-MX), and the axis unit
+                const unit = {{ view.unit | tojson }};
+                const fmtMean = (v) => `${v.toLocaleString('es-MX', { maximumFractionDigits: 1 })} ${unit}`;
+                const meanText = (s) => {
+                    const who = multi ? ` ${nameOf(s).toLowerCase()}` : '';
+                    return offScale(s)
+                        ? `Media${who}: ${fmtMean(s.mean)} (fuera de escala, a la derecha)`
+                        : `Media${who} (x̄ = ${fmtMean(s.mean)})`;
+                };
+                const hasMean = series.some((s) => s.mean !== null);
+                // Values above this sit in the last ("> x") bar, which has no scale
+                const overflowEdge = {{ histogram.overflow_edge | tojson }};
+                const offScale = (s) => overflowEdge !== null && s.mean > overflowEdge;
 
                 // White figure background (also baked into the exported PNG)
                 const whiteBackground = {
@@ -168,10 +160,12 @@
                     id: 'meanLine',
                     afterDatasetsDraw(chart) {
                         const x = chart.scales.x;
-                        const binPx = x.width / x.ticks.length;
+                        // Pixel distance between bin centres; ticks can't be used, Chart.js
+                        // drops tick labels on narrow screens
+                        const binPx = x.getPixelForValue(1) - x.getPixelForValue(0) || x.width;
                         const { ctx, chartArea: a } = chart;
                         series.forEach((s, i) => {
-                            if (s.mean === null) return;
+                            if (s.mean === null || offScale(s)) return;
                             const px = x.getPixelForValue(0) + ((s.mean - firstCenter) / binWidth) * binPx;
                             ctx.save();
                             ctx.strokeStyle = ink;
@@ -224,7 +218,7 @@
                         layout: { padding: { top: 8, right: 12 } },
                         plugins: {
                             legend: {
-                                display: multi,
+                                display: multi || hasMean,
                                 position: 'top',
                                 align: 'end',
                                 labels: {
@@ -232,14 +226,14 @@
                                     font,
                                     usePointStyle: true,
                                     // Bars, then one entry per mean line
-                                    generateLabels: () => !multi ? [] : [
-                                        ...series.map((s, i) => ({
+                                    generateLabels: () => [
+                                        ...(multi ? series.map((s, i) => ({
                                             text: nameOf(s), fillStyle: styleOf(i).fill, strokeStyle: ink,
                                             lineWidth: 1, pointStyle: 'rect', datasetIndex: i,
-                                        })),
+                                        })) : []),
                                         ...series.filter((s) => s.mean !== null).map((s) => ({
-                                            text: `Media (${nameOf(s).toLowerCase()})`, strokeStyle: ink,
-                                            lineWidth: 1.5, lineDash: styleOf(series.indexOf(s)).dash,
+                                            text: meanText(s), strokeStyle: offScale(s) ? 'transparent' : ink,
+                                            lineWidth: offScale(s) ? 0 : 1.5, lineDash: styleOf(series.indexOf(s)).dash,
                                             pointStyle: 'line',
                                         })),
                                     ],
@@ -278,7 +272,7 @@
                     firstCenter,
                     binWidth,
                 };
-                const fileBase = {{ view.file_base | tojson }};
+                const fileBase = {{ file_base | tojson }};
                 const FIG_W = 480, FIG_H = 300;  // points (≈ 16.9 × 10.6 cm)
                 const PNG_DPI = 300;
 
@@ -299,7 +293,8 @@
 
                     const maxCount = Math.max(...series.flatMap((s) => s.counts));
                     // Extra headroom for the legend when several series share the plot
-                    const headroom = series.length > 1 ? 1.25 : 1.05;
+                    const hasLegend = series.length > 1 || series.some((s) => s.mean !== null);
+                    const headroom = hasLegend ? 1.25 : 1.05;
                     const step = niceStep(maxCount * headroom);
                     const yMax = Math.ceil((maxCount * headroom) / step) * step;
                     const yPx = (v) => m.top + ph - (v / yMax) * ph;
@@ -339,7 +334,7 @@
                     // Mean lines
                     const svgDash = (j) => styleOf(j).dash.map((d) => d * 0.8).join(' ');
                     series.forEach((s, j) => {
-                        if (s.mean === null) return;
+                        if (s.mean === null || offScale(s)) return;
                         const x = m.left + binPx / 2 + ((s.mean - firstCenter) / binWidth) * binPx;
                         el('line', {
                             x1: x, y1: m.top, x2: x, y2: m.top + ph,
@@ -348,13 +343,14 @@
                     });
 
                     // Legend (top right, inside the plot)
-                    if (series.length > 1) {
+                    if (hasLegend) {
                         const entries = [
-                            ...series.map((s, j) => ({ kind: 'bar', j, text: nameOf(s) })),
-                            ...series.map((s, j) => ({ kind: 'line', j, text: `Media (${nameOf(s).toLowerCase()})` }))
+                            ...(series.length > 1 ? series.map((s, j) => ({ kind: 'bar', j, text: nameOf(s) })) : []),
+                            ...series.map((s, j) => ({ kind: 'line', j, text: s.mean !== null ? meanText(s) : '' }))
                                 .filter((e) => series[e.j].mean !== null),
                         ];
-                        const rowH = 13, boxW = 112;
+                        const rowH = 13;
+                        const boxW = 34 + 5.2 * Math.max(...entries.map((e) => e.text.length));
                         const x0 = m.left + pw - boxW - 6, y0 = m.top + 6;
                         el('rect', {
                             x: x0, y: y0, width: boxW, height: entries.length * rowH + 6,
@@ -367,7 +363,7 @@
                                     x: x0 + 6, y: cy - 4, width: 14, height: 8,
                                     fill: styleOf(e.j).fill, stroke: '#000', 'stroke-width': 0.75,
                                 });
-                            } else {
+                            } else if (!offScale(series[e.j])) {
                                 el('line', {
                                     x1: x0 + 6, y1: cy, x2: x0 + 20, y2: cy,
                                     stroke: '#000', 'stroke-width': 1, 'stroke-dasharray': svgDash(e.j),
@@ -489,13 +485,9 @@
                 });
             })();
         </script>
-        {% else %}
-        <p class="text-center text-base-content/40 py-6">
-            Ninguna conversación cumple los criterios de búsqueda.
-        </p>
-        {% endif %}
     </div>
     {% endif %}
     </div>
 
 </div>
+{{ ui.script() }}

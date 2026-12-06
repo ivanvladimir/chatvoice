@@ -1,675 +1,602 @@
 {% extends 'base.html' %}
 
-{% block title %}Editando archivo{% endblock %}
+{% block title %}{{ filename.rpartition('/')[2] }} · {{ project.name }}{% endblock %}
 
-{# ─── LOAD CODEMIRROR RESOURCES ─── #}
 {% block head %}
 {{ super() }}
-<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/codemirror.min.css">
-<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/theme/dracula.min.css">
-<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/dialog/dialog.min.css">
-<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/fold/foldgutter.min.css">
-<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/edit/matchtags.min.js"></script>
+{% set cm = 'vendor/codemirror-5.65.16/' %}
+<link rel="stylesheet" href="{{ url_for('static', path=cm ~ 'codemirror.min.css') }}">
+<link rel="stylesheet" href="{{ url_for('static', path=cm ~ 'addon/fold/foldgutter.min.css') }}">
 <style>
-    .CodeMirror {
-        height: 100%;
-        border-radius: 0.5rem;
-        font-size: 15px;
-        font-family: 'JetBrains Mono', 'Fira Code', 'Cascadia Code', 'Consolas', monospace;
+    /* Fills the screen under the navbar, so the status bar is always in view (JS refines it to the real offset). */
+    .cv-editor { height: calc(100dvh - 7rem); min-height: 26rem; }
+    .cv-editor.is-fullscreen {
+        position: fixed; inset: 0; z-index: 45; height: auto !important; min-height: 0;
+        padding: 0.5rem; background: var(--color-base-100);
     }
-    /* Fullscreen mode */
-    .editor-fullscreen {
-        position: fixed !important;
-        top: 0 !important;
-        left: 0 !important;
-        right: 0 !important;
-        bottom: 0 !important;
-        z-index: 9999 !important;
-        border-radius: 0 !important;
-        display: flex !important;
-        flex-direction: column !important;
-        padding: 0 !important;
-        margin: 0 !important;
-        background: var(--b3, #282a36) !important;
+    .cv-editor.is-fullscreen #editor-frame { border-radius: var(--radius-box); }
+
+    /* CodeMirror, in the app's own palette */
+    #editor-container .CodeMirror {
+        position: absolute; inset: 0; height: 100%;
+        font-family: 'JetBrains Mono', 'Fira Code', 'Cascadia Code', ui-monospace, monospace;
+        font-size: 15px; line-height: 1.55;
+        background: var(--color-base-100); color: var(--color-base-content);
     }
-    .editor-fullscreen .CodeMirror {
-        border-radius: 0 !important;
-        flex: 1;
-    }
-    /* Search match highlight */
-    .cm-searching {
-        background: rgba(255, 255, 0, 0.3) !important;
-    }
-    .cm-searching.cm-searching-selected {
-        background: rgba(255, 165, 0, 0.5) !important;
-    }
-    /* Hide scrollbar for search bar on small screens */
-    #search-bar {
-        overflow-x: auto;
-    }
+    #editor-container .CodeMirror-gutters { background: var(--color-base-200); border-right: 1px solid var(--color-base-300); }
+    #editor-container .CodeMirror-linenumber { color: color-mix(in oklab, var(--color-base-content) 70%, transparent); }
+    #editor-container .CodeMirror-cursor { border-left: 2px solid var(--color-base-content); }
+    #editor-container .CodeMirror-activeline-background { background: color-mix(in oklab, var(--color-primary) 9%, transparent); }
+    #editor-container .CodeMirror-selected,
+    #editor-container .CodeMirror-focused .CodeMirror-selected { background: color-mix(in oklab, var(--color-primary) 28%, transparent); }
+    #editor-container .CodeMirror-matchingbracket { color: inherit !important; background: color-mix(in oklab, var(--color-primary) 30%, transparent); }
+    .cm-s-default .cm-atom { color: #1d4ed8; }          /* YAML keys */
+    .cm-s-default .cm-string { color: #9a3412; }
+    .cm-s-default .cm-comment { color: #5b6472; font-style: italic; }
+    /* Chatvoice script commands (say, listen, solve…) */
+    .cm-cv-command, .cv-cmd { color: color-mix(in oklab, var(--color-primary) 45%, black); font-weight: 700; }
+    .cm-cv-keyword { color: #7e22ce; font-weight: 700; }
+    .cm-searching { background: color-mix(in oklab, var(--color-warning) 45%, transparent); }
+    .cm-searching-current { background: color-mix(in oklab, var(--color-warning) 90%, transparent); }
+    .cv-error-line { background: color-mix(in oklab, var(--color-error) 18%, transparent); }
+
+    [aria-pressed="false"] > .cv-check { visibility: hidden; }
+    #switch-file-list [aria-selected="true"] > a { background: var(--color-base-200); }
 </style>
 {% endblock %}
 
-{# ─── HTMX CONFIGURATION ─── #}
 {% block protected_htmx_config %}
-hx-post="{{ url_for('get_file_editor_htmx',project_uuid=project.uuid, filename=filename)}}"
+hx-post="{{ url_for('get_file_editor_htmx', project_uuid=project.uuid, filename=filename) }}"
 hx-trigger="load-protected"
 hx-swap="innerHTML"
 hx-target="this"
 hx-indicator="#protected-loading"
+data-not-found="Este archivo no existe o no se puede editar aquí (se editan .yaml, .yml, .md, .html, .txt y .toml)."
+data-back-href="{{ url_for('show_list_project_files', project_uuid=project.uuid) }}"
+data-back-label="Volver a archivos"
 {% endblock %}
 
-{# ─── SKELETON FALLBACK ─── #}
-{% block protected_content %}
-<div class="flex flex-col h-full">
-    <div class="flex justify-between items-center mb-4">
-        <div class="flex items-center gap-4">
-            <div class="skeleton h-8 w-20"></div>
-            <div class="skeleton h-8 w-64"></div>
-        </div>
-        <div class="skeleton h-10 w-24"></div>
+{% block notlogged_content %}
+<div class="max-w-md mx-auto text-center py-16">
+    <h1 class="text-2xl font-semibold mb-2">Entra para editar este archivo</h1>
+    <p class="text-base-content/80 mb-6"><code>{{ filename }}</code> es parte de un proyecto; solo quienes participan en él pueden verlo.</p>
+    <button class="btn btn-primary" @click="showLoginModal = true">Entrar</button>
+</div>
+{% endblock %}
+
+{# ─── SKELETON (replaces base's generic one while HTMX fetches) ─── #}
+{% block protected_loading %}
+<div class="cv-editor flex flex-col gap-3" aria-hidden="true">
+    <div class="flex justify-between items-end">
+        <div class="space-y-2"><div class="skeleton h-4 w-40"></div><div class="skeleton h-7 w-64"></div></div>
+        <div class="skeleton h-8 w-28"></div>
     </div>
-    <div class="skeleton h-10 w-full mb-0 rounded-t-box"></div>
-    <div class="bg-base-200 rounded-b-box p-1 shadow-lg flex-1">
-        <div class="skeleton h-full w-full rounded-box"></div>
+    <div class="flex-1 border border-base-300 rounded-box overflow-hidden flex flex-col">
+        <div class="skeleton h-10 w-full rounded-none"></div>
+        <div class="flex-1"></div>
     </div>
 </div>
 {% endblock %}
 
-{# ─── SCRIPTS ─── #}
 {% block scripts %}
 {{ super() }}
-
-<!-- CodeMirror Core -->
-<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/codemirror.min.js"></script>
-<!-- Syntax Modes -->
-<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/mode/yaml/yaml.min.js"></script>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/mode/xml/xml.min.js"></script>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/mode/javascript/javascript.min.js"></script>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/mode/css/css.min.js"></script>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/mode/htmlmixed/htmlmixed.min.js"></script>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/mode/markdown/markdown.min.js"></script>
-<!-- Addons -->
-<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/edit/closebrackets.min.js"></script>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/edit/matchbrackets.min.js"></script>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/edit/closetag.min.js"></script>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/selection/active-line.min.js"></script>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/search/search.min.js"></script>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/search/searchcursor.min.js"></script>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/search/jump-to-line.min.js"></script>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/dialog/dialog.min.js"></script>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/fold/foldcode.min.js"></script>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/fold/foldgutter.min.js"></script>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/fold/indent-fold.min.js"></script>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/fold/comment-fold.min.js"></script>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/fold/xml-fold.min.js"></script>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/fold/markdown-fold.min.js"></script>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/comment/comment.min.js"></script>
+{% set cm = 'vendor/codemirror-5.65.16/' %}
+{% for f in ['codemirror.min.js',
+             'mode/yaml/yaml.min.js', 'mode/xml/xml.min.js', 'mode/javascript/javascript.min.js',
+             'mode/css/css.min.js', 'mode/htmlmixed/htmlmixed.min.js', 'mode/markdown/markdown.min.js',
+             'mode/toml/toml.min.js',
+             'addon/mode/overlay.min.js',
+             'addon/edit/closebrackets.min.js', 'addon/edit/matchbrackets.min.js', 'addon/edit/closetag.min.js',
+             'addon/selection/active-line.min.js', 'addon/search/searchcursor.min.js',
+             'addon/fold/foldcode.min.js', 'addon/fold/foldgutter.min.js', 'addon/fold/indent-fold.min.js',
+             'addon/fold/comment-fold.min.js', 'addon/fold/xml-fold.min.js', 'addon/fold/markdown-fold.min.js',
+             'addon/comment/comment.min.js'] %}
+<script src="{{ url_for('static', path=cm ~ f) }}"></script>
+{% endfor %}
 
 <script>
-    let cmEditor = null;
-    let editorState = {
-        fontSize: 15,
-        isFullscreen: false,
-        lineNumbers: true,
-        lineWrap: false,
-        activeLine: true,
-        closeBrackets: true
+    const IS_MAC = /Mac|iPhone|iPad/.test(navigator.platform);
+    const MODES = {
+        yaml: ['yaml', 'yaml'], yml: ['yaml', 'yaml'],
+        html: ['htmlmixed', 'html'], htm: ['htmlmixed', 'html'],
+        md: ['markdown', 'markdown'], markdown: ['markdown', 'markdown'],
+        toml: ['toml', 'toml'], txt: ['text/plain', 'texto'],
     };
 
-    document.body.addEventListener('htmx:afterSwap', function(event) {
-        if (event.detail.target.id !== 'protected-content') return;
+    // Colours Chatvoice commands where a command can start: after `- `, after a pipe, or after `then`.
+    function chatvoiceOverlay(commands) {
+        return {
+            startState: () => ({ expect: false, inIf: false }),
+            token(stream, state) {
+                if (stream.sol()) {
+                    state.expect = state.inIf = false;
+                    if (stream.match(/^\s*-\s+/)) { state.expect = true; return null; }
+                }
+                if (stream.match(/^\|\s*/)) { state.expect = true; return null; }
+                if (stream.eatSpace()) return null;
+                const word = stream.match(/^\.?[A-Za-z_]\w*/);
+                if (!word) { stream.next(); state.expect = false; return null; }
+                const w = word[0];
+                const expect = state.expect;
+                state.expect = false;
+                if (expect && (w === 'if' || w === 'while')) { state.inIf = true; return 'cv-keyword'; }
+                if (state.inIf && w === 'then') { state.inIf = false; state.expect = true; return 'cv-keyword'; }
+                const ends = stream.eol() || /[\s|]/.test(stream.peek());
+                return expect && ends && (w[0] === '.' || commands.has(w)) ? 'cv-command' : null;
+            },
+        };
+    }
 
+    // Listeners on document/window from a previous load (e.g. after logging in again) go away with it.
+    let editorAbort = null;
+
+    document.body.addEventListener('htmx:afterSwap', function (event) {
+        if (event.detail.target.id !== 'protected-content') return;
         const textarea = document.getElementById('editor-textarea');
         if (!textarea) return;
 
-        const wrapper = document.getElementById('editor-wrapper');
-        const filename = wrapper ? wrapper.dataset.filename : "";
-        
-        // Detect mode
-        let mode = "text/plain";
-        let modeLabel = "plain";
+        editorAbort?.abort();
+        editorAbort = new AbortController();
+        const signal = editorAbort.signal;
+
+        const $ = (id) => document.getElementById(id);
+        const wrapper = $('editor-wrapper');
+        const filename = wrapper.dataset.filename;
+        const canEdit = wrapper.dataset.canEdit === 'true';
+        const draftKey = wrapper.dataset.draftKey;
         const ext = filename.split('.').pop().toLowerCase();
-        
-        const modeMap = {
-            'yaml':  { mode: 'yaml',      label: 'yaml'  },
-            'yml':   { mode: 'yaml',      label: 'yaml'  },
-            'html':  { mode: 'htmlmixed', label: 'html'  },
-            'htm':   { mode: 'htmlmixed', label: 'html'  },
-            'md':    { mode: 'markdown',  label: 'md'    },
-            'markdown': { mode: 'markdown', label: 'md'  },
-            'js':    { mode: 'javascript',label: 'js'    },
-            'css':   { mode: 'css',       label: 'css'   },
-            'svg':   { mode: 'xml',       label: 'svg'   },
-        };
-        
-        if (modeMap[ext]) {
-            mode = modeMap[ext].mode;
-            modeLabel = modeMap[ext].label;
-        }
+        const [mode, modeLabel] = MODES[ext] || ['text/plain', 'texto'];
+        const commands = new Set(wrapper.dataset.commands.split(' '));
+        const mod = IS_MAC ? 'Cmd' : 'Ctrl';
+        let fontSize = 15;
+        let isFullscreen = false;
+        let errorLine = null;     // line handle marked by a failed save
+        let statusTimer = null;
+        let tabLeaves = false;    // after Esc, Tab moves focus out instead of indenting
 
-        // Initialize CodeMirror
-        cmEditor = CodeMirror.fromTextArea(textarea, {
-            mode: mode,
-            theme: "dracula",
-            lineNumbers: true,
-            lineWrapping: false,
-            tabSize: 2,
-            indentWithTabs: false,
-            indentUnit: 2,
-            matchBrackets: true,
-            autoCloseBrackets: true,
-            autoCloseTags: true,
+        // YAML plus Chatvoice command colours (a stateful overlay needs overlayMode, not addOverlay).
+        if (mode === 'yaml' && !CodeMirror.modes['chatvoice-yaml']) {
+            CodeMirror.defineMode('chatvoice-yaml', (config) =>
+                CodeMirror.overlayMode(CodeMirror.getMode(config, 'yaml'), chatvoiceOverlay(commands)));
+        }
+        const cm = CodeMirror.fromTextArea(textarea, {
+            mode: mode === 'yaml' ? 'chatvoice-yaml' : mode, lineNumbers: true, lineWrapping: false,
+            readOnly: !canEdit,
+            tabSize: 2, indentUnit: 2, indentWithTabs: false,
+            matchBrackets: true, autoCloseBrackets: canEdit, autoCloseTags: canEdit,
             styleActiveLine: true,
-            foldGutter: true,
-            gutters: ["CodeMirror-linenumbers", "CodeMirror-foldgutter"],
-            // Replace the entire extraKeys block with this:
+            foldGutter: true, gutters: ['CodeMirror-linenumbers', 'CodeMirror-foldgutter'],
             extraKeys: {
-                "Tab": function(cm) {
-                    if (cm.somethingSelected()) {
-                        cm.indentSelection("add");
-                    } else {
-                        cm.replaceSelection(Array(cm.getOption("indentUnit") + 1).join(" "), "end", "+input");
-                    }
+                'Tab': (cm) => cm.somethingSelected() ? cm.indentSelection('add')
+                    : cm.replaceSelection(' '.repeat(cm.getOption('indentUnit')), 'end', '+input'),
+                'Shift-Tab': (cm) => cm.indentSelection('subtract'),
+                [`${mod}-/`]: 'toggleComment',
+                [`${mod}-F`]: () => openSearch(),
+                [`${mod}-G`]: () => openGotoLine(),
+                [`${mod}-=`]: () => changeFontSize(1),
+                [`${mod}--`]: () => changeFontSize(-1),
+                'F11': () => toggleFullscreen(),
+                'F1': () => { $('editor-help-modal').showModal(); },
+                'Esc': () => {
+                    if (!$('search-bar').classList.contains('hidden')) closeSearch();
+                    else if (isFullscreen) toggleFullscreen();
+                    else setTabLeaves(true);
                 },
-                "Shift-Tab": function(cm) {
-                    cm.indentSelection("subtract");
+                'Alt-Up': 'swapLineUp', 'Alt-Down': 'swapLineDown',
+                [`${mod}-D`]: (cm) => {
+                    if (cm.somethingSelected()) return cm.replaceSelection('');
+                    const { line } = cm.getCursor();
+                    cm.replaceRange('', { line, ch: 0 }, { line: line + 1, ch: 0 });
                 },
-                "Ctrl-/": "toggleComment",
-                "Cmd-/": "toggleComment",
-                "Ctrl-=": function() { changeFontSize(1); },
-                "Cmd-=": function() { changeFontSize(1); },
-                "Ctrl--": function() { changeFontSize(-1); },
-                "Cmd--": function() { changeFontSize(-1); },
-                "Ctrl-G": function() { document.getElementById('goto-line-input').focus(); },
-                "Cmd-G": function() { document.getElementById('goto-line-input').focus(); },
-                "F11": function() { toggleFullscreen(); },
-                "F1": function() { openHelpModal(); return false; },
-                "Esc": function() {
-                    if (editorState.isFullscreen) toggleFullscreen();
-                    const searchBar = document.getElementById('search-bar');
-                    if (!searchBar.classList.contains('hidden')) {
-                        searchBar.classList.add('hidden');
-                    }
-                    // Close help modal if open
-                    const modal = document.getElementById('editor-help-modal');
-                    if (modal.open) modal.close();
-                },
-                "Alt-Up": function(cm) {
-                    cm.execCommand('swapLineUp');
-                },
-                "Alt-Down": function(cm) {
-                    cm.execCommand('swapLineDown');
-                },
-                "Ctrl-Alt-Up": function(cm) {
-                    cm.execCommand('copyLineUp');
-                },
-                "Ctrl-Alt-Down": function(cm) {
-                    cm.execCommand('copyLineDown');
-                },
-                "Ctrl-D": function(cm) {
-                    // If selection exists, delete it; otherwise delete the line
-                    if (cm.somethingSelected()) {
-                        cm.replaceSelection('');
-                    } else {
-                        const cursor = cm.getCursor();
-                        cm.replaceRange('', 
-                            { line: cursor.line, ch: 0 }, 
-                            { line: cursor.line + 1, ch: 0 }
-                        );
-                    }
-                },
-            }
+            },
         });
+        cm.getInputField().setAttribute('aria-label', `Contenido de ${filename}`);
 
-        // ─── FIX: Explicitly hide the original textarea ───
-        textarea.style.display = 'none';
-        textarea.style.visibility = 'hidden';
-        textarea.style.position = 'absolute';
-        textarea.style.height = '0';
-        textarea.style.overflow = 'hidden';
+        // ─── Keyboard exit: Esc, then Tab leaves the editor (WCAG 2.1.2) ───
+        function setTabLeaves(on) {
+            if (tabLeaves === on) return;
+            tabLeaves = on;
+            $('tab-hint').classList.toggle('hidden', !on);
+        }
+        cm.on('keydown', (_, e) => {
+            if (e.key === 'Tab' && tabLeaves) { e.codemirrorIgnore = true; setTabLeaves(false); }  // browser moves focus
+            else if (!['Escape', 'Shift'].includes(e.key)) setTabLeaves(false);
+        });
+        cm.on('blur', () => setTabLeaves(false));
+        $('file-mode').textContent = modeLabel;
+        document.querySelectorAll('#editor-help-modal .js-mod').forEach((k) => { k.textContent = IS_MAC ? '⌘' : 'Ctrl'; });
 
-        // Show mode in status bar
-        document.getElementById('file-mode').textContent = modeLabel;
+        // ─── Unsaved changes: marker, leave warning, and a draft that survives reloads ───
+        const dirtyBadge = $('dirty-badge');
+        const isDirty = () => canEdit && !cm.isClean();
+        function readDraft() {
+            try { return JSON.parse(sessionStorage.getItem(draftKey)); } catch (e) { return null; }
+        }
+        function writeDraft() {
+            if (isDirty()) sessionStorage.setItem(draftKey, JSON.stringify({ mtime: wrapper.dataset.mtime, content: cm.getValue() }));
+            else sessionStorage.removeItem(draftKey);
+        }
+        function updateDirty() {
+            dirtyBadge?.classList.toggle('hidden', !isDirty());
+            $('test-bot-label').textContent = isDirty() ? 'Guardar y probar' : 'Probar bot';
+            document.title = (isDirty() ? '● ' : '') + document.title.replace(/^● /, '');
+        }
+        const saveDraftSoon = debounce(writeDraft, 400);
+        cm.on('change', () => { updateDirty(); saveDraftSoon(); clearErrorLine(); });
+        window.addEventListener('beforeunload', (e) => {
+            if (isDirty()) { writeDraft(); e.preventDefault(); e.returnValue = ''; }
+        }, { signal });
 
-        // ─── Wire up toolbar buttons ───
-        
-        // Font size
-        document.getElementById('font-increase').addEventListener('click', () => changeFontSize(1));
-        document.getElementById('font-decrease').addEventListener('click', () => changeFontSize(-1));
-        
-        // Line numbers
-        document.getElementById('toggle-lines').addEventListener('click', function() {
-            editorState.lineNumbers = !editorState.lineNumbers;
-            cmEditor.setOption('lineNumbers', editorState.lineNumbers);
-            this.classList.toggle('btn-active', editorState.lineNumbers);
-        });
-        
-        // Word wrap
-        document.getElementById('toggle-wrap').addEventListener('click', function() {
-            editorState.lineWrap = !editorState.lineWrap;
-            cmEditor.setOption('lineWrapping', editorState.lineWrap);
-            this.classList.toggle('btn-active', editorState.lineWrap);
-        });
-        
-        // Active line
-        document.getElementById('toggle-activeline').addEventListener('click', function() {
-            editorState.activeLine = !editorState.activeLine;
-            cmEditor.setOption('styleActiveLine', editorState.activeLine);
-            this.classList.toggle('btn-active', editorState.activeLine);
-        });
-        
-        // Indent
-        document.getElementById('indent-more').addEventListener('click', () => {
-            cmEditor.indentSelection('add');
-        });
-        document.getElementById('indent-less').addEventListener('click', () => {
-            cmEditor.indentSelection('subtract');
-        });
-        
-        // Undo / Redo
-        document.getElementById('editor-undo').addEventListener('click', () => cmEditor.undo());
-        document.getElementById('editor-redo').addEventListener('click', () => cmEditor.redo());
-        
-        // Search toggle
-        document.getElementById('toggle-search').addEventListener('click', toggleSearchBar);
-        
-        // Search controls
-        document.getElementById('search-next').addEventListener('click', () => findNext());
-        document.getElementById('search-prev').addEventListener('click', () => findPrev());
-        document.getElementById('replace-one').addEventListener('click', replaceOne);
-        document.getElementById('replace-all').addEventListener('click', replaceAll);
-        document.getElementById('search-close').addEventListener('click', () => {
-            document.getElementById('search-bar').classList.add('hidden');
-            cmEditor.focus();
-        });
-        document.getElementById('search-input').addEventListener('input', debounce(doSearch, 200));
-        document.getElementById('search-input').addEventListener('keydown', function(e) {
-            if (e.key === 'Enter') {
-                e.preventDefault();
-                e.shiftKey ? findPrev() : findNext();
-            }
-            if (e.key === 'Escape') {
-                document.getElementById('search-bar').classList.add('hidden');
-                cmEditor.focus();
-            }
-        });
-        document.getElementById('replace-input').addEventListener('keydown', function(e) {
-            if (e.key === 'Enter') {
-                e.preventDefault();
-                replaceOne();
-            }
-        });
-        
-        // Go to line
-        document.getElementById('goto-line-btn').addEventListener('click', gotoLine);
-        document.getElementById('goto-line-input').addEventListener('keydown', function(e) {
-            if (e.key === 'Enter') {
-                e.preventDefault();
-                gotoLine();
-            }
-        });
-        
-        // Fullscreen
-        document.getElementById('toggle-fullscreen').addEventListener('click', toggleFullscreen);
-        
-        // ─── Cursor tracking ───
-        cmEditor.on('cursorActivity', updateStatusBar);
-        cmEditor.on('change', updateStatusBar);
-        
-        // Initial status
-        updateStatusBar();
-        
-        // ─── Save Logic ───
-        const saveBtn = document.getElementById('save-btn');
-        const statusMsg = document.getElementById('status-message');
+        // shortcut: a draft is restored only if the file is unchanged since it was written; otherwise it's dropped.
+        const draft = canEdit && readDraft();
+        if (draft && draft.mtime === wrapper.dataset.mtime && draft.content !== cm.getValue()) {
+            cm.setValue(draft.content);  // undoable: Deshacer returns to the saved version
+            showStatus('info', 'Recuperamos los cambios que no habías guardado.', { label: 'Descartarlos', run: () => {
+                while (cm.historySize().undo) cm.undo();
+                clearStatus();
+            } });
+        } else {
+            sessionStorage.removeItem(draftKey);
+        }
+        updateDirty();
 
-        saveBtn.addEventListener('click', async () => {
+        // ─── Save ───
+        const saveBtn = $('save-btn');
+        const saveLabel = saveBtn?.querySelector('span');
+        let saving = false;
+
+        function clearErrorLine() {
+            if (errorLine !== null) { cm.removeLineClass(errorLine, 'background', 'cv-error-line'); errorLine = null; }
+        }
+        function markErrorLine(line) {
+            clearErrorLine();
+            errorLine = cm.getLineHandle(Math.min(line - 1, cm.lastLine()));
+            cm.addLineClass(errorLine, 'background', 'cv-error-line');
+            cm.scrollIntoView({ line: line - 1, ch: 0 }, 80);
+        }
+
+        function clearStatus() { clearTimeout(statusTimer); $('save-status').replaceChildren(); }
+        // tone: success | error | warning | info. Errors stay until the next save.
+        function showStatus(tone, message, action = null) {
+            clearStatus();
+            const box = document.createElement('div');
+            box.className = `alert alert-soft alert-${tone} text-base-content py-2 text-sm flex flex-wrap justify-between gap-2`;
+            const text = document.createElement('span');
+            text.textContent = message;
+            box.append(text);
+            if (action) {
+                const btn = document.createElement('button');
+                btn.type = 'button';
+                btn.className = 'btn btn-sm max-sm:min-h-11';
+                btn.textContent = action.label;
+                btn.addEventListener('click', action.run);
+                box.append(btn);
+            }
+            $('save-status').append(box);
+            if (tone === 'success') statusTimer = setTimeout(clearStatus, 4000);
+        }
+
+        async function save({ force = false } = {}) {
+            if (saving || !canEdit) return;
+            saving = true;
             saveBtn.disabled = true;
-            saveBtn.innerHTML = '<span class="loading loading-spinner loading-sm"></span>';
-            statusMsg.style.display = 'none';
-
-            const content = cmEditor.getValue();
+            saveLabel.textContent = 'Guardando…';
+            clearStatus();
+            const body = new URLSearchParams({ content: cm.getValue(), mtime: wrapper.dataset.mtime });
+            if (force) body.set('force', 'true');
             const token = localStorage.getItem('accessToken');
-
+            const retry = { label: 'Reintentar', run: () => save({ force }) };
             try {
-                const response = await fetch("{{url_for('save_file',project_uuid=project.uuid, filename=filename)}}", {
-                    method: "POST",
-                    headers: { 
-                        'Content-Type': 'application/x-www-form-urlencoded',
-                        'Authorization': token ? `Bearer ${token}` : '' 
-                    },
-                    body: new URLSearchParams({ 'content': content })
+                const res = await fetch(wrapper.dataset.saveUrl, {
+                    method: 'POST',
+                    headers: token ? { 'Authorization': `Bearer ${token}` } : {},
+                    body,
                 });
-
-                if (response.ok) {
-                    statusMsg.innerText = "¡Guardado!";
-                    statusMsg.className = "text-sm font-semibold text-success";
-                    statusMsg.style.display = "inline";
-                    cmEditor.clearHistory();
-                } else {
-                    throw new Error("Server error");
-                }
-            } catch (error) {
-                statusMsg.innerText = "Error al guardar";
-                statusMsg.className = "text-sm font-semibold text-error";
-                statusMsg.style.display = "inline";
-            } finally {
-                saveBtn.disabled = false;
-                saveBtn.innerHTML = '<svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7" /></svg> Guardar';
-                setTimeout(() => { statusMsg.style.display = 'none'; }, 3000);
-            }
-        });
-
-        // Ctrl+S / Cmd+S
-        document.addEventListener("keydown", (e) => {
-            if ((e.metaKey || e.ctrlKey) && e.keyCode === 83) {
-                e.preventDefault();
-                if (!saveBtn.disabled) saveBtn.click();
-            }
-        });
-
-        // ─── Helper Functions ───
-        
-        function changeFontSize(delta) {
-            editorState.fontSize = Math.min(30, Math.max(10, editorState.fontSize + delta));
-            const cmEl = cmEditor.getWrapperElement();
-            cmEl.style.fontSize = editorState.fontSize + 'px';
-            document.getElementById('font-size-display').textContent = editorState.fontSize + 'px';
-            cmEditor.refresh();
-        }
-        
-        function toggleSearchBar() {
-            const bar = document.getElementById('search-bar');
-            bar.classList.toggle('hidden');
-            if (!bar.classList.contains('hidden')) {
-                const input = document.getElementById('search-input');
-                input.focus();
-                input.select();
-            } else {
-                clearSearchHighlights();
-                cmEditor.focus();
-            }
-        }
-        
-        let searchCursor = null;
-        let searchMatches = [];
-        
-        function doSearch() {
-            clearSearchHighlights();
-            const query = document.getElementById('search-input').value;
-            const countEl = document.getElementById('search-count');
-            
-            if (!query) {
-                countEl.textContent = '';
-                return;
-            }
-            
-            const caseSensitive = document.getElementById('search-case').checked;
-            const isRegex = document.getElementById('search-regex').checked;
-            
-            try {
-                searchCursor = cmEditor.getSearchCursor(
-                    isRegex ? new RegExp(query, caseSensitive ? '' : 'i') : query,
-                    null,
-                    { caseFold: !caseSensitive }
-                );
-                
-                let currentIdx = 0;
-                searchMatches = [];
-                
-                while (searchCursor.findNext()) {
-                    searchMatches.push({
-                        from: searchCursor.from(),
-                        to: searchCursor.to()
+                let data = {};
+                try { data = await res.json(); } catch (e) {}
+                const detail = data.detail ?? null;
+                if (res.ok) {
+                    if (data.mtime) wrapper.dataset.mtime = data.mtime;
+                    cm.markClean();  // keeps the undo history
+                    sessionStorage.removeItem(draftKey);
+                    clearErrorLine();
+                    updateDirty();
+                    showStatus('success', 'Guardado.');
+                    return true;
+                } else if (res.status === 401) {
+                    writeDraft();
+                    showStatus('warning', 'Tu sesión expiró. Tus cambios siguen aquí: entra de nuevo y vuelve a guardar.');
+                    Alpine.$data(document.body).handleUnauthorized();
+                } else if (res.status === 409) {
+                    showStatus('warning', `No se guardó: ${detail?.message || 'el archivo cambió en el servidor.'} Puede que otra pestaña o alguien del proyecto lo haya editado.`, {
+                        label: 'Sobrescribir…',
+                        run: () => document.dispatchEvent(new CustomEvent('openConfirmModal', { detail: {
+                            title: '¿Sobrescribir el archivo?',
+                            message: 'Se reemplazará la versión del servidor con la tuya y se perderán los cambios que hizo la otra persona o pestaña.',
+                            confirmLabel: 'Sobrescribir',
+                            run: () => save({ force: true }),
+                        } })),
                     });
-                }
-                
-                if (searchMatches.length > 0) {
-                    // Highlight all
-                    searchMatches.forEach((m, i) => {
-                        cmEditor.markText(m.from, m.to, { className: 'cm-searching' });
+                } else if (res.status === 422 && detail?.message) {
+                    if (detail.line) markErrorLine(detail.line);
+                    showStatus('error', `No se guardó. ${detail.message}${detail.line ? ` (línea ${detail.line})` : ''}`, {
+                        label: 'Guardar de todos modos', run: () => save({ force: true }),
                     });
-                    // Select first
-                    searchCursor = cmEditor.getSearchCursor(
-                        isRegex ? new RegExp(query, caseSensitive ? '' : 'i') : query,
-                        null,
-                        { caseFold: !caseSensitive }
-                    );
-                    searchCursor.findNext();
-                    cmEditor.setSelection(searchCursor.from(), searchCursor.to());
-                    cmEditor.scrollIntoView({ from: searchCursor.from(), to: searchCursor.to() }, 50);
-                    countEl.textContent = `1/${searchMatches.length}`;
+                } else if (res.status === 403) {
+                    showStatus('error', 'No tienes permiso para editar este archivo. Copia tus cambios si los necesitas.');
                 } else {
-                    countEl.textContent = '0/0';
+                    const why = typeof detail === 'string' ? detail : `error ${res.status}`;
+                    showStatus('error', `No se guardó (${why}). Tus cambios siguen aquí.`, retry);
                 }
             } catch (e) {
-                countEl.textContent = 'error';
-            }
-        }
-        
-        function findNext() {
-            const query = document.getElementById('search-input').value;
-            if (!query || searchMatches.length === 0) return;
-            
-            const cur = cmEditor.getCursor();
-            let nextIdx = -1;
-            
-            for (let i = 0; i < searchMatches.length; i++) {
-                const m = searchMatches[i];
-                // Find first match after current cursor
-                const lineAfter = m.from.line > cur.line || 
-                    (m.from.line === cur.line && m.from.ch > cur.ch);
-                if (lineAfter && nextIdx === -1) {
-                    nextIdx = i;
-                }
-            }
-            
-            if (nextIdx === -1) nextIdx = 0; // Wrap around
-            
-            const m = searchMatches[nextIdx];
-            cmEditor.setSelection(m.from, m.to);
-            cmEditor.scrollIntoView({ from: m.from, to: m.to }, 50);
-            document.getElementById('search-count').textContent = `${nextIdx + 1}/${searchMatches.length}`;
-        }
-        
-        function findPrev() {
-            const query = document.getElementById('search-input').value;
-            if (!query || searchMatches.length === 0) return;
-            
-            const cur = cmEditor.getCursor();
-            let prevIdx = -1;
-            
-            for (let i = searchMatches.length - 1; i >= 0; i--) {
-                const m = searchMatches[i];
-                const lineBefore = m.from.line < cur.line || 
-                    (m.from.line === cur.line && m.from.ch < cur.ch);
-                if (lineBefore && prevIdx === -1) {
-                    prevIdx = i;
-                }
-            }
-            
-            if (prevIdx === -1) prevIdx = searchMatches.length - 1; // Wrap around
-            
-            const m = searchMatches[prevIdx];
-            cmEditor.setSelection(m.from, m.to);
-            cmEditor.scrollIntoView({ from: m.from, to: m.to }, 50);
-            document.getElementById('search-count').textContent = `${prevIdx + 1}/${searchMatches.length}`;
-        }
-        
-        function clearSearchHighlights() {
-            const marks = cmEditor.getAllMarks();
-            marks.forEach(m => m.clear());
-            searchMatches = [];
-        }
-        
-        function replaceOne() {
-            const query = document.getElementById('search-input').value;
-            const replacement = document.getElementById('replace-input').value;
-            if (!query) return;
-            
-            const sel = cmEditor.getSelection();
-            if (sel && sel.toLowerCase() === query.toLowerCase()) {
-                cmEditor.replaceSelection(replacement);
-                doSearch();
-            } else {
-                findNext();
-            }
-        }
-        
-        function replaceAll() {
-            const query = document.getElementById('search-input').value;
-            const replacement = document.getElementById('replace-input').value;
-            if (!query) return;
-            
-            const caseSensitive = document.getElementById('search-case').checked;
-            const isRegex = document.getElementById('search-regex').checked;
-            
-            let count = 0;
-            const cursor = cmEditor.getSearchCursor(
-                isRegex ? new RegExp(query, caseSensitive ? 'g' : 'gi') : query,
-                null,
-                { caseFold: !caseSensitive }
-            );
-            
-            cmEditor.operation(() => {
-                while (cursor.findNext()) {
-                    cursor.replace(replacement);
-                    count++;
-                }
-            });
-            
-            doSearch();
-            if (count > 0) {
-                const statusMsg = document.getElementById('status-message');
-                statusMsg.innerText = `${count} reemplazo${count > 1 ? 's' : ''}`;
-                statusMsg.className = "text-sm font-semibold text-info";
-                statusMsg.style.display = "inline";
-                setTimeout(() => { statusMsg.style.display = 'none'; }, 3000);
-            }
-        }
-        
-        function gotoLine() {
-            const input = document.getElementById('goto-line-input');
-            const lineNum = parseInt(input.value);
-            if (isNaN(lineNum) || lineNum < 1) return;
-            
-            const lastLine = cmEditor.lastLine();
-            const targetLine = Math.min(lineNum - 1, lastLine);
-            
-            cmEditor.setCursor(targetLine, 0);
-            cmEditor.scrollIntoView({ line: targetLine, ch: 0 }, 100);
-            cmEditor.focus();
-            input.value = '';
-        }
-        
-        function toggleFullscreen() {
-            editorState.isFullscreen = !editorState.isFullscreen;
-            const container = document.getElementById('editor-container');
-            const expandIcon = document.getElementById('fs-expand-icon');
-            const compressIcon = document.getElementById('fs-compress-icon');
-            
-            container.classList.toggle('editor-fullscreen', editorState.isFullscreen);
-            expandIcon.classList.toggle('hidden', editorState.isFullscreen);
-            compressIcon.classList.toggle('hidden', !editorState.isFullscreen);
-            
-            // Also fullscreen the status bar and toolbar
-            const toolbar = container.previousElementSibling;
-            const searchBar = document.getElementById('search-bar');
-            const statusbar = document.getElementById('editor-statusbar');
-            
-            if (editorState.isFullscreen) {
-                toolbar.style.position = 'fixed';
-                toolbar.style.top = '0';
-                toolbar.style.left = '0';
-                toolbar.style.right = '0';
-                toolbar.style.zIndex = '10000';
-                toolbar.style.borderRadius = '0';
-                
-                if (!searchBar.classList.contains('hidden')) {
-                    searchBar.style.position = 'fixed';
-                    searchBar.style.top = toolbar.offsetHeight + 'px';
-                    searchBar.style.left = '0';
-                    searchBar.style.right = '0';
-                    searchBar.style.zIndex = '10000';
-                }
-                
-                statusbar.style.position = 'fixed';
-                statusbar.style.bottom = '0';
-                statusbar.style.left = '0';
-                statusbar.style.right = '0';
-                statusbar.style.zIndex = '10000';
-                statusbar.style.borderRadius = '0';
-                
-                container.style.top = toolbar.offsetHeight + (!searchBar.classList.contains('hidden') ? searchBar.offsetHeight : 0) + 'px';
-                container.style.bottom = statusbar.offsetHeight + 'px';
-            } else {
-                toolbar.style.position = '';
-                toolbar.style.top = '';
-                toolbar.style.left = '';
-                toolbar.style.right = '';
-                toolbar.style.zIndex = '';
-                toolbar.style.borderRadius = '';
-                
-                searchBar.style.position = '';
-                searchBar.style.top = '';
-                searchBar.style.left = '';
-                searchBar.style.right = '';
-                searchBar.style.zIndex = '';
-                
-                statusbar.style.position = '';
-                statusbar.style.bottom = '';
-                statusbar.style.left = '';
-                statusbar.style.right = '';
-                statusbar.style.zIndex = '';
-                statusbar.style.borderRadius = '';
-                
-                container.style.top = '';
-                container.style.bottom = '';
-            }
-            
-            cmEditor.refresh();
-        }
-        
-        function openHelpModal() {
-            const modal = document.getElementById('editor-help-modal');
-            if (modal) {
-                modal.showModal();
+                showStatus('error', 'Sin conexión con el servidor. Tus cambios siguen aquí.', retry);
+            } finally {
+                saving = false;
+                saveBtn.disabled = false;
+                saveLabel.textContent = 'Guardar';
             }
         }
 
-        // Wire up the help button (add this alongside the other toolbar button listeners)
-        document.getElementById('editor-help-btn').addEventListener('click', openHelpModal);
-        
-        function updateStatusBar() {
-            const cursor = cmEditor.getCursor();
-            document.getElementById('cursor-position').textContent = 
-                `Ln ${cursor.line + 1}, Col ${cursor.ch + 1}`;
-            
-            const lineCount = cmEditor.lineCount();
-            const charCount = cmEditor.getValue().length;
-            document.getElementById('line-count').textContent = `${lineCount} línea${lineCount !== 1 ? 's' : ''}`;
-            document.getElementById('char-count').textContent = `${charCount} caract.`;
-            
-            // Selection info
-            const selInfo = document.getElementById('selection-info');
-            const sel = cmEditor.getSelection();
-            if (sel) {
-                const lines = sel.split('\n').length;
-                selInfo.textContent = `(${sel.length} sel, ${lines} lín)`;
-                selInfo.classList.remove('hidden');
-            } else {
-                selInfo.classList.add('hidden');
+        if (canEdit) {
+            saveBtn.addEventListener('click', () => save());
+            $('editor-undo').addEventListener('click', () => { cm.undo(); cm.focus(); });
+            $('editor-redo').addEventListener('click', () => { cm.redo(); cm.focus(); });
+        }
+        document.addEventListener('keydown', (e) => {
+            if (!(e.metaKey || e.ctrlKey)) return;
+            const k = e.key.toLowerCase();
+            if (k === 's') { e.preventDefault(); save(); }
+            else if (k === 'p') { e.preventDefault(); openSwitcher(); }
+        }, { signal });
+
+        // Testing runs the saved script, so unsaved edits are saved first.
+        // The tab opens now, inside the click, or the browser would block it after the save.
+        const testLink = $('test-bot');
+        testLink.addEventListener('click', async (e) => {
+            if (!isDirty()) return;
+            e.preventDefault();
+            const win = window.open('', '_blank');
+            if (await save() && win) { win.opener = null; win.location = testLink.href; }
+            else win?.close();
+        });
+
+        // ─── Open another file (Ctrl+P) ───
+        const switcher = $('switch-file-modal');
+        const swInput = $('switch-file-input');
+        const swItems = [...switcher.querySelectorAll('li[data-path]')];
+        const swVisible = () => swItems.filter((li) => !li.hidden);
+        function swSelect(li) {
+            swItems.forEach((x) => x.setAttribute('aria-selected', x === li ? 'true' : 'false'));
+            li?.scrollIntoView({ block: 'nearest' });
+        }
+        function filterSwitcher() {
+            const q = swInput.value.trim().toLowerCase();
+            swItems.forEach((li) => { li.hidden = !!q && !li.dataset.path.toLowerCase().includes(q); });
+            const vis = swVisible();
+            swSelect(vis.find((li) => li.dataset.path !== filename) || vis[0]);
+            $('switch-file-empty').classList.toggle('hidden', vis.length > 0);
+        }
+        function openSwitcher() {
+            if (switcher.open) return;
+            swInput.value = '';
+            filterSwitcher();
+            switcher.showModal();
+            swInput.focus();
+        }
+        $('switch-file-btn').addEventListener('click', openSwitcher);
+        swInput.addEventListener('input', filterSwitcher);
+        swInput.addEventListener('keydown', (e) => {
+            if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+            e.preventDefault();
+            const vis = swVisible();
+            const i = vis.findIndex((li) => li.getAttribute('aria-selected') === 'true');
+            swSelect(vis[(i + (e.key === 'ArrowDown' ? 1 : -1) + vis.length) % vis.length]);
+        });
+        $('switch-file-form').addEventListener('submit', (e) => {
+            e.preventDefault();
+            const a = switcher.querySelector('li[aria-selected="true"] > a');
+            if (a) location.href = a.href;
+        });
+        switcher.addEventListener('close', () => cm.focus());
+
+        // ─── Height: fill the viewport below wherever the editor actually starts ───
+        function fitHeight() {
+            const top = wrapper.getBoundingClientRect().top + window.scrollY;
+            wrapper.style.height = `max(26rem, calc(100dvh - ${Math.round(top)}px - 1rem))`;
+            cm.refresh();
+        }
+        fitHeight();
+        window.addEventListener('resize', debounce(fitHeight, 150), { signal });
+
+        // ─── View ───
+        function changeFontSize(delta) {
+            fontSize = Math.min(28, Math.max(11, fontSize + delta));
+            cm.getWrapperElement().style.fontSize = fontSize + 'px';
+            $('font-size-display').textContent = fontSize + ' px';
+            cm.refresh();
+        }
+        $('font-increase').addEventListener('click', () => changeFontSize(1));
+        $('font-decrease').addEventListener('click', () => changeFontSize(-1));
+        function bindCheck(id, option) {
+            $(id).addEventListener('click', function () {
+                const on = this.getAttribute('aria-pressed') !== 'true';
+                this.setAttribute('aria-pressed', on);
+                cm.setOption(option, on);
+            });
+        }
+        bindCheck('toggle-wrap', 'lineWrapping');
+        bindCheck('toggle-lines', 'lineNumbers');
+
+        function toggleFullscreen() {
+            isFullscreen = !isFullscreen;
+            wrapper.classList.toggle('is-fullscreen', isFullscreen);
+            document.documentElement.style.overflow = isFullscreen ? 'hidden' : '';
+            const btn = $('toggle-fullscreen');
+            btn.setAttribute('aria-pressed', isFullscreen);
+            btn.setAttribute('aria-label', isFullscreen ? 'Salir de pantalla completa' : 'Pantalla completa');
+            btn.title = btn.getAttribute('aria-label');
+            $('fs-expand-icon').classList.toggle('hidden', isFullscreen);
+            $('fs-compress-icon').classList.toggle('hidden', !isFullscreen);
+            cm.refresh();
+            cm.focus();
+        }
+        $('toggle-fullscreen').addEventListener('click', toggleFullscreen);
+        signal.addEventListener('abort', () => { document.documentElement.style.overflow = ''; });
+
+        $('editor-help-btn').addEventListener('click', () => $('editor-help-modal').showModal());
+
+        // ─── Search & replace ───
+        const searchBar = $('search-bar');
+        const searchInput = $('search-input');
+        const replaceInput = $('replace-input');
+        let matches = [];        // [{from, to}]
+        let searchMarks = [];    // only the marks search made, so folds survive
+        let current = -1;
+
+        function query() {
+            const q = searchInput.value;
+            if (!q) return null;
+            const caseSensitive = $('search-case').checked;
+            if (!$('search-regex').checked) return { q, caseFold: !caseSensitive };
+            try { return { q: new RegExp(q, caseSensitive ? 'g' : 'gi'), caseFold: !caseSensitive }; }
+            catch (e) { return { error: true }; }
+        }
+        function clearMarks() { searchMarks.forEach((m) => m.clear()); searchMarks = []; }
+        function select(i) {
+            if (!matches.length) return;
+            current = (i + matches.length) % matches.length;
+            clearMarks();
+            matches.forEach((m, j) => searchMarks.push(cm.markText(m.from, m.to, { className: j === current ? 'cm-searching cm-searching-current' : 'cm-searching' })));
+            const m = matches[current];
+            cm.setSelection(m.from, m.to);
+            cm.scrollIntoView({ from: m.from, to: m.to }, 60);
+            $('search-count').textContent = `${current + 1} de ${matches.length}`;
+        }
+        function doSearch() {
+            clearMarks();
+            matches = [];
+            current = -1;
+            const qq = query();
+            const count = $('search-count');
+            if (!qq) { count.textContent = ''; return; }
+            if (qq.error) { count.textContent = 'Expresión no válida'; return; }
+            const cur = cm.getSearchCursor(qq.q, null, { caseFold: qq.caseFold });
+            while (cur.findNext()) {
+                if (CodeMirror.cmpPos(cur.from(), cur.to()) === 0) break;  // empty regex match
+                matches.push({ from: cur.from(), to: cur.to() });
             }
+            if (!matches.length) { count.textContent = 'Sin resultados'; return; }
+            const here = cm.getCursor('from');
+            const next = matches.findIndex((m) => CodeMirror.cmpPos(m.from, here) >= 0);
+            select(next === -1 ? 0 : next);
         }
-        
-        function debounce(fn, delay) {
-            let timer;
-            return function(...args) {
-                clearTimeout(timer);
-                timer = setTimeout(() => fn.apply(this, args), delay);
-            };
+        function openSearch() {
+            searchBar.classList.remove('hidden');
+            $('toggle-search').setAttribute('aria-expanded', 'true');
+            if (cm.somethingSelected() && !cm.getSelection().includes('\n')) searchInput.value = cm.getSelection();
+            searchInput.focus();
+            searchInput.select();
+            if (searchInput.value) doSearch();
         }
+        function closeSearch() {
+            searchBar.classList.add('hidden');
+            $('toggle-search').setAttribute('aria-expanded', 'false');
+            clearMarks();
+            matches = [];
+            $('search-count').textContent = '';
+            cm.focus();
+        }
+        function replaceOne() {
+            if (current < 0) return doSearch();
+            const keep = current;  // the change handler resets current
+            cm.replaceRange(replaceInput.value, matches[keep].from, matches[keep].to);
+            doSearch();
+            if (matches.length) select(keep);
+        }
+        function replaceAll() {
+            const qq = query();
+            if (!qq || qq.error) return;
+            let n = 0;
+            cm.operation(() => {
+                const cur = cm.getSearchCursor(qq.q, null, { caseFold: qq.caseFold });
+                while (cur.findNext()) {
+                    if (CodeMirror.cmpPos(cur.from(), cur.to()) === 0) break;
+                    cur.replace(replaceInput.value);
+                    n++;
+                }
+            });
+            doSearch();
+            showStatus('info', n ? `${n} reemplazo${n === 1 ? '' : 's'}. Puedes deshacerlo con ${IS_MAC ? '⌘' : 'Ctrl'}+Z.` : 'No había nada que reemplazar.');
+        }
+
+        // Edits move text, so old match positions are stale.
+        cm.on('change', () => { clearMarks(); matches = []; current = -1; });
+
+        $('toggle-search').addEventListener('click', () => searchBar.classList.contains('hidden') ? openSearch() : closeSearch());
+        $('search-close').addEventListener('click', closeSearch);
+        $('search-next').addEventListener('click', () => matches.length ? select(current + 1) : doSearch());
+        $('search-prev').addEventListener('click', () => select(current - 1));
+        searchInput.addEventListener('input', debounce(doSearch, 150));
+        $('search-case').addEventListener('change', doSearch);
+        $('search-regex').addEventListener('change', doSearch);
+        searchBar.addEventListener('keydown', (e) => {
+            if (e.key === 'Escape') { e.preventDefault(); closeSearch(); }
+            else if (e.key === 'Enter' && e.target === searchInput) { e.preventDefault(); select(current + (e.shiftKey ? -1 : 1)); }
+            else if (e.key === 'Enter' && e.target === replaceInput) { e.preventDefault(); replaceOne(); }
+        });
+        if (canEdit) {
+            $('replace-one').addEventListener('click', replaceOne);
+            $('replace-all').addEventListener('click', replaceAll);
+        }
+
+        // ─── Go to line (status bar) ───
+        const gotoForm = $('goto-line-form');
+        const gotoInput = $('goto-line-input');
+        function openGotoLine() {
+            $('cursor-position').classList.add('hidden');
+            gotoForm.classList.replace('hidden', 'flex');
+            gotoInput.max = cm.lineCount();
+            gotoInput.value = '';
+            gotoInput.focus();
+        }
+        function closeGotoLine() {
+            gotoForm.classList.replace('flex', 'hidden');
+            $('cursor-position').classList.remove('hidden');
+            cm.focus();
+        }
+        $('cursor-position').addEventListener('click', openGotoLine);
+        gotoForm.addEventListener('submit', (e) => {
+            e.preventDefault();
+            const n = parseInt(gotoInput.value, 10);
+            if (n >= 1) {
+                const line = Math.min(n, cm.lineCount()) - 1;
+                cm.setCursor(line, 0);
+                cm.scrollIntoView({ line, ch: 0 }, 120);
+            }
+            closeGotoLine();
+        });
+        gotoInput.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.preventDefault(); closeGotoLine(); } });
+        gotoInput.addEventListener('blur', () => { if (!gotoForm.classList.contains('hidden')) closeGotoLine(); });
+
+        // ─── Status bar ───
+        function updateStatusBar() {
+            const c = cm.getCursor();
+            $('cursor-position').textContent = `Lín ${c.line + 1}, Col ${c.ch + 1}`;
+            const n = cm.lineCount();
+            $('line-count').textContent = `${n} línea${n === 1 ? '' : 's'}`;
+            const sel = cm.getSelection();
+            const info = $('selection-info');
+            info.classList.toggle('hidden', !sel);
+            if (sel) info.textContent = `${sel.length} caracteres seleccionados`;
+        }
+        cm.on('cursorActivity', updateStatusBar);
+        updateStatusBar();
+        if (canEdit) cm.focus();
     });
+
+    function debounce(fn, delay) {
+        let timer;
+        return function (...args) { clearTimeout(timer); timer = setTimeout(() => fn.apply(this, args), delay); };
+    }
 </script>
 {% endblock %}

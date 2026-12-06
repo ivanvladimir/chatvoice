@@ -16,9 +16,18 @@ hx-indicator="#protected-loading"
 {% include "user/_document_view_modal.html" %}
 {% endblock %}
 
-{# ─── SKELETON FALLBACK (Shown while HTMX fetches) ─── #}
-{% block protected_content %}
+{# ─── SKELETON (replaces base's generic one while HTMX fetches) ─── #}
+{% block protected_loading %}
+<div class="flex flex-col gap-5" aria-hidden="true">
+    <div class="space-y-2"><div class="skeleton h-4 w-40"></div><div class="skeleton h-7 w-56"></div></div>
+    <div class="flex gap-4 border-b border-base-300 pb-3"><div class="skeleton h-5 w-20"></div><div class="skeleton h-5 w-24"></div><div class="skeleton h-5 w-16"></div></div>
+    <div class="skeleton h-28 w-full rounded-box"></div>
+    <div class="skeleton h-80 w-full rounded-box"></div>
+</div>
+{% endblock %}
+
 {# Carried-over filters, picked up by hx-include on first load; replaced by the real form afterwards #}
+{% block protected_content %}
 {% if filters %}
 <form id="filtered-filter-form" class="hidden">
     {% for name, value in filters.items() %}
@@ -26,8 +35,4 @@ hx-indicator="#protected-loading"
     {% endfor %}
 </form>
 {% endif %}
-<div class="space-y-4">
-    <div class="skeleton h-24 w-full rounded-box"></div>
-    <div class="skeleton h-64 w-full rounded-box"></div>
-</div>
 {% endblock %}

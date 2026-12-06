@@ -4,14 +4,20 @@
     {% block analytics %}
     {# Chat pages carry study conversations; never send them to a third party. #}
     {% if not script %}
-    <!-- Google tag (gtag.js) -->
-    <script async src="https://www.googletagmanager.com/gtag/js?id=G-DEB1MGBNR1"></script>
+    <!-- Google tag (gtag.js): authApp loads it only once the visitor is known to be
+         logged out, so logs, stats and study pages are never tracked. -->
     <script>
-      window.dataLayer = window.dataLayer || [];
-      function gtag(){dataLayer.push(arguments);}
-      gtag('js', new Date());
-
-      gtag('config', 'G-DEB1MGBNR1');
+      window.loadAnalytics = function () {
+        if (window.dataLayer) return;
+        window.dataLayer = [];
+        window.gtag = function () { dataLayer.push(arguments); };
+        gtag('js', new Date());
+        gtag('config', 'G-DEB1MGBNR1');
+        const tag = document.createElement('script');
+        tag.async = true;
+        tag.src = 'https://www.googletagmanager.com/gtag/js?id=G-DEB1MGBNR1';
+        document.head.appendChild(tag);
+      };
     </script>
     {% endif %}
     {% endblock %}
@@ -44,49 +50,50 @@
 <body class="min-h-screen flex flex-col" x-data="authApp()">
 
     <!-- Navbar -->
+    {% set cur = request.url.path %}
+    {% set home_path = url_for('main').path %}
+    {% set projects_path = url_for('projects_page').path %}
+    {% set docs_path = url_for('page', view="documentation").path %}
     <nav class="navbar bg-base-100 shadow-sm">
+      <div class="container mx-auto px-4 flex items-center">
         <div class="navbar-start">
             <div class="dropdown">
-                <div tabindex="0" role="button" class="btn btn-ghost lg:hidden">
+                <div tabindex="0" role="button" class="btn btn-ghost lg:hidden" aria-label="Abrir menú">
                     <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6h16M4 12h8m-8 6h16" />
                     </svg>
                 </div>
                 <ul tabindex="0" class="menu menu-sm dropdown-content mt-3 z-[1] p-2 shadow bg-base-100 rounded-box w-52">
-                  <li><a href="{{ url_for('main') }}">Home</a></li>
-                    <template x-if="isAuthenticated">
-                        <li><a href="{{ url_for('profile_page') }}">Perfil</a></li>
-                        <li><a href="{{ url_for('conversations_page') }}">Mis conversaciones</a></li>
-                    </template>
-                    <!-- ─── EDITOR / ADMIN / OBSERVER MENU ITEM ─── -->
+                    <li><a href="{{ url_for('main') }}" {% if cur == home_path %}class="menu-active" aria-current="page"{% endif %}>Inicio</a></li>
+                    <!-- One x-if per item: Alpine renders only a template's first child -->
                     <template x-if="['editor', 'admin', 'observer'].includes(role)">
-                        <li>
-                          <a href="{{ url_for('projects_page') }}" class="font-medium">
-                                Mis proyectos
-                            </a>
-                        </li>
+                        <li><a href="{{ url_for('projects_page') }}" {% if cur.startswith(projects_path) %}class="menu-active" aria-current="page"{% endif %}>Mis proyectos</a></li>
                     </template>
-                    <li><a href="{{url_for('page', view="documentation")}}">Documentación</a></li>
+                    <template x-if="isAuthenticated">
+                        <li><a href="{{ url_for('conversations_page') }}" {% if cur.startswith(url_for('conversations_page').path) %}class="menu-active" aria-current="page"{% endif %}>Mis chats</a></li>
+                    </template>
+                    <li><a href="{{ url_for('page', view="documentation") }}" {% if active_page == "documentation" %}class="menu-active"{% endif %} {% if cur == docs_path %}aria-current="page"{% endif %}>Documentación</a></li>
                 </ul>
             </div>
-            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="40" height="40">
-                <path d="M 62 82 C 50 70, 42 58, 43 46 C 44 38, 51 32, 59 34 C 66 36, 70 43, 65 48 C 62 51, 57 50, 58 46"
-                    fill="none" stroke="#000000" stroke-width="9" stroke-linejoin="round" stroke-linecap="round"/>
-            </svg>
-            <a href="{{ url_for('main') }}" class="btn btn-ghost text-xl">Chatvoice</a>
+            <a href="{{ url_for('main') }}" class="btn btn-ghost text-xl gap-1 px-2">
+                <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="36" height="36" class="shrink-0" aria-hidden="true">
+                    <path d="M 62 82 C 50 70, 42 58, 43 46 C 44 38, 51 32, 59 34 C 66 36, 70 43, 65 48 C 62 51, 57 50, 58 46"
+                        fill="none" stroke="currentColor" stroke-width="9" stroke-linejoin="round" stroke-linecap="round"/>
+                </svg>
+                Chatvoice
+            </a>
         </div>
 
         <div class="navbar-center hidden lg:flex">
             <ul class="menu menu-horizontal px-1">
-                <li><a href="{{ url_for('main') }}">Home</a></li>
-                  <li><a href="{{url_for('page', view="documentation")}}">Documentación</a></li>
-                  <template x-if="['editor', 'admin', 'observer'].includes(role)">
-                      <li>
-                          <a href="{{url_for('projects_page')}}" class="font-medium">
-                              Proyectos
-                          </a>
-                      </li>
-                  </template>
+                <li><a href="{{ url_for('main') }}" {% if cur == home_path %}class="menu-active" aria-current="page"{% endif %}>Inicio</a></li>
+                <template x-if="['editor', 'admin', 'observer'].includes(role)">
+                    <li><a href="{{ url_for('projects_page') }}" {% if cur.startswith(projects_path) %}class="menu-active" aria-current="page"{% endif %}>Mis proyectos</a></li>
+                </template>
+                <template x-if="isAuthenticated">
+                    <li><a href="{{ url_for('conversations_page') }}" {% if cur.startswith(url_for('conversations_page').path) %}class="menu-active" aria-current="page"{% endif %}>Mis chats</a></li>
+                </template>
+                <li><a href="{{ url_for('page', view="documentation") }}" {% if active_page == "documentation" %}class="menu-active"{% endif %} {% if cur == docs_path %}aria-current="page"{% endif %}>Documentación</a></li>
             </ul>
         </div>
 
@@ -106,17 +113,21 @@
             <!-- User Menu (authenticated) -->
             <template x-if="isAuthenticated">
                 <div class="dropdown dropdown-end">
-                    <div tabindex="0" role="button" class="btn btn-ghost btn-circle avatar placeholder">
-                        <div class="bg-primary text-primary-content rounded-full w-10">
-                            <span class="text-sm font-bold" x-text="username?.charAt(0).toUpperCase()"></span>
+                    <div tabindex="0" role="button" class="btn btn-ghost btn-circle avatar avatar-placeholder"
+                         :aria-label="`Menú de ${username}`">
+                        <div class="bg-primary text-primary-content rounded-full w-10 grid place-items-center">
+                            <span class="text-sm font-bold" x-text="(name || username)?.charAt(0).toUpperCase()"></span>
                         </div>
                     </div>
                     <ul tabindex="0" class="menu menu-sm dropdown-content mt-3 z-[1] p-2 shadow bg-base-100 rounded-box w-52">
                         <li class="menu-title">
                             <span x-text="username"></span>
                         </li>
+                        <template x-if="['editor', 'admin', 'observer'].includes(role)">
+                            <li><a href="{{ url_for('projects_page') }}">Mis proyectos</a></li>
+                        </template>
+                        <li><a href="{{ url_for('conversations_page') }}">Mis chats</a></li>
                         <li><a href="{{ url_for('profile_page') }}">Perfil</a></li>
-                        <li><a href="{{ url_for('conversations_page') }}">Mis conversaciones</a></li>
                         <li><hr class="my-1"></li>
                         <li>
                             <a href="#" class="text-error" @click.prevent="logout()">
@@ -130,6 +141,7 @@
                 </div>
             </template>
         </div>
+      </div>
     </nav>
 
     <!-- Main Content -->
@@ -138,13 +150,20 @@
         {% block general_content %} {% endblock %}
 
         <!-- Public Content (not authenticated) -->
-        <div x-show="!isAuthenticated" x-cloak x-transition:enter="fade-enter">
+        <div x-show="!isAuthenticated && !authPending" x-cloak x-transition:enter="fade-enter">
             {% block notlogged_content %} {% endblock %}
+        </div>
+
+        <!-- Skeleton while a stored session is being checked -->
+        <div x-show="authPending" x-cloak aria-hidden="true" class="max-w-4xl mx-auto">
+            {% include "_skeleton.html" %}
         </div>
 
         <!-- Protected Content (authenticated) -->
         <div x-show="isAuthenticated" x-cloak x-transition:enter="fade-enter"
-             x-ref="protectedZone">
+             x-ref="protectedZone"
+             :inert="sessionExpired"
+             :class="{ 'opacity-40 pointer-events-none': sessionExpired }">
 
             {# ─── PROTECTED HTMX LOADER ─── #}
             <div id="protected-content"
@@ -153,12 +172,13 @@
                 {% endblock %}>
                 
                 {# Loading indicator #}
-                <div id="protected-loading" 
+                <div id="protected-loading"
                     x-show="protectedLoading"
                     x-cloak
-                    class="flex flex-col items-center justify-center py-12 gap-4">
-                    <span class="loading loading-spinner loading-lg text-primary"></span>
-                    <span class="text-base-content/50 text-sm">Cargando contenido...</span>
+                    role="status"
+                    class="max-w-4xl mx-auto">
+                    <span class="sr-only">Cargando contenido…</span>
+                    {% block protected_loading %}{% include "_skeleton.html" %}{% endblock %}
                 </div>
                 
                 <div id="protected-disabled-overlay" class="hidden"></div>
@@ -239,60 +259,67 @@
     </dialog>
 
     <!-- Session Expired Modal -->
-    <dialog x-ref="sessionModal" 
-            class="modal" 
-            :class="{ 'modal-open': showSessionExpired }">
+    <dialog x-ref="sessionModal"
+            class="modal"
+            aria-labelledby="session-expired-title"
+            x-effect="showSessionExpired ? ($el.open || $el.showModal()) : ($el.open && $el.close())"
+            @close="onSessionModalClosed()">
         <div class="modal-box">
-            <h2 class="font-bold text-lg text-warning flex items-center gap-2">
-                <svg xmlns="http://www.w3.org/2000/svg" class="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+            <h2 id="session-expired-title" class="font-bold text-lg flex items-center gap-2">
+                <svg xmlns="http://www.w3.org/2000/svg" class="h-6 w-6 text-warning" aria-hidden="true" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                     <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-2.5L13.732 4c-.77-.833-1.964-.833-2.732 0L4.082 16.5c-.77.833.192 2.5 1.732 2.5z" />
                 </svg>
                 Tu sesión expiró
             </h2>
             <p class="py-4">Vuelve a entrar para continuar donde estabas.</p>
             <div class="modal-action">
-                <button class="btn btn-primary" @click="showSessionExpired = false; showLoginModal = true">
+                <form method="dialog"><button class="btn btn-ghost">Salir</button></form>
+                <button class="btn btn-primary" autofocus @click="reauthing = true; showSessionExpired = false; showLoginModal = true">
                     Entrar de nuevo
                 </button>
             </div>
-            <form method="dialog" class="modal-backdrop">
-                <button @click="showSessionExpired = false">cerrar</button>
-            </form>
         </div>
+        <form method="dialog" class="modal-backdrop"><button aria-label="Cerrar">cerrar</button></form>
     </dialog>
 
     <!-- Generic Confirm Modal (replaces native window.confirm()) -->
     <div x-data="confirmModal()">
         <dialog x-ref="modal"
                 class="modal"
-                :class="{ 'modal-open': isOpen }"
-                @click.self="close()">
+                aria-labelledby="confirm-title"
+                x-effect="isOpen ? ($el.open || $el.showModal()) : ($el.open && $el.close())"
+                @close="isOpen && close()">
             <div class="modal-box max-w-sm">
-                <h2 class="font-bold text-lg flex items-center gap-2 text-error">
-                    <svg xmlns="http://www.w3.org/2000/svg" class="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                <h2 id="confirm-title" class="font-bold text-lg flex items-center gap-2">
+                    <svg x-show="tone === 'danger'" xmlns="http://www.w3.org/2000/svg" class="h-6 w-6 text-error" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
                         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-2.5L13.732 4c-.77-.833-1.964-.833-2.732 0L4.082 16.5c-.77.833.192 2.5 1.732 2.5z" />
                     </svg>
                     <span x-text="title"></span>
                 </h2>
                 <p class="py-4 text-base-content/80" x-text="message"></p>
                 <div class="modal-action">
-                    <button class="btn" @click="close()">Cancelar</button>
-                    <button class="btn btn-error" @click="confirmAction()" x-text="confirmLabel"></button>
+                    <button class="btn" autofocus @click="close()">Cancelar</button>
+                    <button class="btn" :class="tone === 'danger' ? 'btn-error' : 'btn-primary'" @click="confirmAction()" x-text="confirmLabel"></button>
                 </div>
             </div>
-            <form method="dialog" class="modal-backdrop">
-                <button @click="close()">cerrar</button>
-            </form>
+            <form method="dialog" class="modal-backdrop"><button aria-label="Cerrar">cerrar</button></form>
         </dialog>
     </div>
 
     <!-- Toast Container -->
-    <div id="toast-container" class="toast toast-top toast-end z-50">
+    <div id="toast-container" class="toast toast-bottom toast-center sm:toast-top sm:toast-end z-50" role="status" aria-live="polite">
         <template x-for="toast in toasts" :key="toast.id">
-            <div class="alert shadow-lg" :class="`alert-${toast.type}`" x-text="toast.message"
+            <div class="alert shadow-lg" :class="`alert-${toast.type}`"
+                 @mouseenter="toast.paused = true" @mouseleave="toast.paused = false"
+                 @focusin="toast.paused = true" @focusout="toast.paused = false"
                  x-show="toast.show"
                  x-transition:enter="fade-enter"
                  x-transition:leave="fade-leave">
+                <span x-text="toast.message"></span>
+                <template x-if="toast.action">
+                    <button class="btn btn-sm" x-text="toast.action.label"
+                            @click="toast.action.run(); toast.show = false"></button>
+                </template>
             </div>
         </template>
     </div>
@@ -314,6 +341,9 @@
                 // UI State
                 showLoginModal: false,
                 showSessionExpired: false,
+                sessionExpired: false,  // content stays on screen, inert, until re-login
+                reauthing: false,
+                authPending: !!localStorage.getItem('accessToken'),
                 protectedLoaded: false,  // NEW: Track if protected content was loaded
                 protectedLoading: false,  // ← ADD THIS
                 
@@ -329,6 +359,14 @@
                 async init() {
                     this.setupHtmxInterceptors();
                     this.setupProtectedEvents();
+                    // Sanitized markdown can't carry Alpine handlers, so content links to
+                    // #entrar to open the login dialog.
+                    document.addEventListener('click', (e) => {
+                        if (e.target.closest('a[href="#entrar"]')) {
+                            e.preventDefault();
+                            this.showLoginModal = true;
+                        }
+                    });
 
                     // Fires automatically the instant auth becomes true —
                     // removes the race with the manual nextTick calls.
@@ -339,6 +377,8 @@
                     if (this.accessToken) {
                         await this.checkAuth();
                     }
+                    this.authPending = false;
+                    if (!this.isAuthenticated && window.loadAnalytics) window.loadAnalytics();
                 },
                 
                 // ─── CONTROL MECHANISM: HTMX Interceptors ───
@@ -360,6 +400,8 @@
                         if (this.accessToken) {
                             event.detail.headers['Authorization'] = `Bearer ${this.accessToken}`;
                         }
+                        // Lets the server group and phrase dates in the viewer's own day
+                        event.detail.headers['X-Timezone'] = Intl.DateTimeFormat().resolvedOptions().timeZone;
                         // Add request timestamp for replay protection
                         event.detail.headers['X-Request-Timestamp'] = Date.now().toString();
                     });
@@ -372,7 +414,12 @@
                             if (!url.includes('/api/auth/')) {
                                 this.handleUnauthorized();
                             }
+                        } else {
+                            this.showLoadError(event.detail.target, event.detail.xhr.status, event.detail.xhr, event.detail.requestConfig?.verb);
                         }
+                    });
+                    document.addEventListener('htmx:sendError', (event) => {
+                        this.showLoadError(event.detail.target, 0);
                     });
 
                     // Handle successful protected content load
@@ -383,12 +430,68 @@
                     });
                 },
                 
+                // Names the failed conversation action; null for anything else.
+                conversationActionError(url, verb) {
+                    if (!url.includes('/conversations/')) return null;
+                    if (url.includes('/tags')) return verb === 'delete' ? 'No se pudo quitar la etiqueta.' : 'No se pudo guardar la etiqueta.';
+                    if (url.includes('/documents')) return verb === 'delete' ? 'No se pudo eliminar el documento.' : 'No se pudo guardar el documento.';
+                    if (verb === 'delete') return 'No se pudo eliminar la conversación.';
+                    return null;
+                },
+
+                showLoadError(target, status, xhr = null, verb = null) {
+                    if (!target || !['protected-content', 'bot-directory'].includes(target.id)) {
+                        // An action (publish, undo, delete…) failed: say so instead of doing nothing.
+                        const action = this.conversationActionError(xhr?.responseURL || '', verb);
+                        if (action) {
+                            this.showToast(`${action} ${!status
+                                ? 'Revisa tu conexión e inténtalo otra vez.'
+                                : status === 403 ? 'No tienes permiso para hacerlo.'
+                                : status === 404 ? 'Ya no existe; recarga la página.'
+                                : 'Inténtalo otra vez en un momento.'}`, 'error');
+                            return;
+                        }
+                        let detail = '';
+                        try { detail = JSON.parse(xhr?.responseText || '').detail; } catch (e) {}
+                        this.showToast(typeof detail === 'string' && detail
+                            ? detail
+                            : !status
+                                ? 'Sin conexión con el servidor. Inténtalo otra vez.'
+                                : `No se pudo completar la acción (error ${status}).`, 'error');
+                        return;
+                    }
+                    this.protectedLoading = false;
+                    // Pages may name what's missing and where to go back: data-not-found, data-back-href, data-back-label.
+                    const page = target.dataset;
+                    const message = !status
+                        ? 'Sin conexión con el servidor. Revisa tu red e inténtalo otra vez.'
+                        : status === 403
+                            ? 'No tienes acceso a este contenido.'
+                            : status === 404
+                                ? (page.notFound || 'No encontramos este contenido; puede que se haya movido o borrado.')
+                                : status >= 500
+                                    ? 'El servidor tuvo un problema al cargar esto. Inténtalo otra vez en un momento.'
+                                    : `No pudimos cargar el contenido (error ${status}).`;
+                    // The directory retry resubmits the search, so the typed query survives.
+                    const retry = target.id === 'bot-directory'
+                        ? "htmx.trigger('#search-form', 'submit')"
+                        : "document.dispatchEvent(new Event('reload-protected'))";
+                    target.innerHTML = `
+                        <div role="alert" class="alert alert-error max-w-4xl mx-auto">
+                            <span>${message}</span>
+                            ${page.backHref ? `<a class="btn btn-sm" href="${page.backHref}">${page.backLabel || 'Volver'}</a>` : ''}
+                            ${status === 403 || status === 404 ? '' : `<button class="btn btn-sm" onclick="${retry}">Reintentar</button>`}
+                        </div>`;
+                },
+
                 // ─── NEW: Protected Content Events ───
                 setupProtectedEvents() {
                     // Listen for custom event to reload protected content
                     document.addEventListener('reload-protected', () => {
                         this.loadProtectedContent();
                     });
+                    // Page scripts outside this component: dispatch show-toast {message, type}
+                    document.addEventListener('show-toast', (e) => this.showToast(e.detail.message, e.detail.type));
                 },
                 
                 // ─── NEW: Trigger Protected Content Load ───
@@ -403,7 +506,9 @@
                             const includeEl = includeSelector ? document.querySelector(includeSelector) : null;
                             const values = includeEl instanceof HTMLFormElement
                                 ? Object.fromEntries(new FormData(includeEl))
-                                : {};
+                                : protectedEl.hasAttribute('data-url-state')
+                                    ? Object.fromEntries(new URLSearchParams(location.search))
+                                    : {};
                             htmx.ajax('POST', protectedEl.getAttribute('hx-post'), {
                                 target: protectedEl,
                                 swap: protectedEl.getAttribute('hx-swap') || 'innerHTML',
@@ -436,6 +541,7 @@
                     const refreshed = await this.refreshAccessToken();
                     if (!refreshed) {
                         this.clearAuth();
+                        this.showSessionExpired = true;
                     }
                 },
                 
@@ -459,8 +565,12 @@
                         const data = await response.json();
 
                         if (response.ok) {
+                            const resuming = this.sessionExpired;
                             this.setAuth(data.name, data.username, data.access_token, data.role);
+                            this.sessionExpired = false;
                             this.closeLoginModal();
+                            // isAuthenticated never went false, so the watcher won't reload it.
+                            if (resuming) this.loadProtectedContent();
                             this.showToast('¡Inicio de sesión exitoso!', 'success');
                         } else {
                             this.loginError = data.detail || 'Error al iniciar sesión';
@@ -502,7 +612,7 @@
                             });
                             if (meResponse.ok) {
                                 const meData = await meResponse.json();
-                                this.setAuth(meData.name, meData.username, data.access_token, data.role );
+                                this.setAuth(meData.name, meData.username, data.access_token, meData.role);
                             }
                             return true;
                         }
@@ -516,7 +626,11 @@
                 async handleUnauthorized() {
                     const refreshed = await this.refreshAccessToken();
                     if (!refreshed) {
-                        this.clearAuth();
+                        // Keep the page visible (inert) so re-login can continue where it was.
+                        this.accessToken = null;
+                        localStorage.removeItem('accessToken');
+                        this.sessionExpired = this.isAuthenticated;
+                        this.protectedLoading = false;
                         this.showSessionExpired = true;
                     } else {
                         // Retry the protected content load after refresh
@@ -549,24 +663,47 @@
                     localStorage.removeItem('name');
                 }, 
                  
+                onSessionModalClosed() {
+                    this.showSessionExpired = false;
+                    if (!this.reauthing) this.endExpiredSession();
+                },
+
+                endExpiredSession() {
+                    if (this.sessionExpired) {
+                        this.sessionExpired = false;
+                        this.clearAuth();
+                    }
+                },
+
                 closeLoginModal() {
+                    // Dismissing the login after an expired session logs out for real.
+                    if (!this.accessToken) this.endExpiredSession();
+                    this.reauthing = false;
                     this.showLoginModal = false;
                     this.loginForm = { username: '', password: '' };
                     this.loginError = '';
                     this.loginLoading = false;
                 },
                 
-                showToast(message, type = 'info') {
+                // action: optional { label, run } shown as a button (e.g. Deshacer);
+                // toasts with an action stay longer so there's time to use it.
+                showToast(message, type = 'info', action = null) {
                     const id = Date.now();
-                    this.toasts.push({ id, message, type, show: true });
-                    
-                    setTimeout(() => {
+                    this.toasts.push({ id, message, type, action, show: true, paused: false });
+
+                    // Counts down only while not hovered or focused, so "Deshacer" stays reachable.
+                    let left = action ? 15000 : 4000;
+                    const tick = setInterval(() => {
                         const toast = this.toasts.find(t => t.id === id);
-                        if (toast) toast.show = false;
+                        if (!toast) return clearInterval(tick);
+                        if (!toast.paused) left -= 250;
+                        if (left > 0) return;
+                        clearInterval(tick);
+                        toast.show = false;
                         setTimeout(() => {
                             this.toasts = this.toasts.filter(t => t.id !== id);
                         }, 300);
-                    }, 3000);
+                    }, 250);
                 }
             }
         }
@@ -580,18 +717,20 @@
                 title: 'Confirmar',
                 message: '¿Estás seguro?',
                 confirmLabel: 'Eliminar',
+                tone: 'danger', // 'danger' | 'neutral' (reversible actions)
                 pending: null, // { method, url, target, swap }
 
                 init() {
-                    // detail: { title?, message?, confirmLabel?, method, url, target, swap? }
+                    // detail: { title?, message?, confirmLabel?, method, url, target, swap? } or { ..., run }
                     document.addEventListener('openConfirmModal', (e) => this.open(e.detail));
                 },
 
                 open(detail) {
-                    if (!detail || !detail.url) return;
+                    if (!detail || !(detail.url || detail.run)) return;
                     this.title = detail.title || 'Confirmar';
                     this.message = detail.message || '¿Estás seguro?';
                     this.confirmLabel = detail.confirmLabel || 'Eliminar';
+                    this.tone = detail.tone || 'danger';
                     this.pending = detail;
                     this.isOpen = true;
                 },
@@ -602,7 +741,9 @@
                 },
 
                 confirmAction() {
-                    if (this.pending) {
+                    if (this.pending?.run) {
+                        this.pending.run(); // custom action, e.g. a bulk delete
+                    } else if (this.pending) {
                         htmx.ajax(this.pending.method, this.pending.url, {
                             target: this.pending.target,
                             swap: this.pending.swap || 'outerHTML',
@@ -623,7 +764,9 @@
             const timeFmt = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', hour12: false });
 
             function localizeOne(el) {
-                const iso = el.getAttribute('datetime') || el.textContent.trim();
+                let iso = el.getAttribute('datetime') || el.textContent.trim();
+                // The server stores UTC; SQLite hands it back without an offset, which JS would read as local time.
+                if (/T\d{2}:\d{2}(:\d{2}(\.\d+)?)?$/.test(iso)) iso += 'Z';
                 const d = new Date(iso);
                 if (isNaN(d)) return;
                 const kind = el.dataset.local;

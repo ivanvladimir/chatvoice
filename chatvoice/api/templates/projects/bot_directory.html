@@ -1,0 +1,86 @@
+{# ─── BOT DIRECTORY RESULTS (swapped alone by search and pagination) ─── #}
+{% if directory_only %}
+<span id="directory-count" hx-swap-oob="true" class="badge badge-ghost badge-sm tabular-nums">{{ total_count }}</span>
+{% endif %}
+{# Announces only the result count, not the whole list, after each search #}
+<p class="sr-only" role="status">
+    {% if search %}{{ total_count }} bot{{ 's' if total_count != 1 }} para «{{ search }}»{% endif %}
+</p>
+{% if projects %}
+<ul class="border border-base-300 rounded-box divide-y divide-base-300">
+    {% for project in projects %}
+        {% include "projects/project_link.html" %}
+    {% endfor %}
+</ul>
+
+{% if search %}
+<p class="text-sm text-base-content/70 mt-3">
+    {{ total_count }} bot{{ 's' if total_count != 1 }} para «{{ search }}»
+</p>
+{% endif %}
+
+{% if total_pages > 1 %}
+<nav class="flex justify-center mt-6" aria-label="Páginas">
+    <div class="join">
+        {% if page > 1 %}
+        <button class="join-item btn btn-sm" aria-label="Página anterior"
+                hx-post="{{ url_for('project_links_htmx') }}"
+                hx-include="#search-form"
+                hx-vals='{"page": {{ page - 1 }}}'
+                hx-target="#bot-directory">
+            <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 19l-7-7 7-7" />
+            </svg>
+        </button>
+        {% endif %}
+
+        {% for p in range(1, total_pages + 1) %}
+            {% if p == page %}
+            <span class="join-item btn btn-sm btn-primary pointer-events-none" aria-current="page">{{ p }}</span>
+            {% elif p <= 3 or p >= total_pages - 2 or (p >= page - 1 and p <= page + 1) %}
+            <button class="join-item btn btn-sm"
+                    hx-post="{{ url_for('project_links_htmx') }}"
+                    hx-include="#search-form"
+                    hx-vals='{"page": {{ p }}}'
+                    hx-target="#bot-directory">{{ p }}</button>
+            {% elif p == 4 or p == total_pages - 3 %}
+            <span class="join-item btn btn-sm btn-disabled" aria-hidden="true">…</span>
+            {% endif %}
+        {% endfor %}
+
+        {% if page < total_pages %}
+        <button class="join-item btn btn-sm" aria-label="Página siguiente"
+                hx-post="{{ url_for('project_links_htmx') }}"
+                hx-include="#search-form"
+                hx-vals='{"page": {{ page + 1 }}}'
+                hx-target="#bot-directory">
+            <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7" />
+            </svg>
+        </button>
+        {% endif %}
+    </div>
+</nav>
+{% endif %}
+
+{% elif search %}
+<div class="border border-dashed border-base-300 rounded-box px-6 py-8 text-center">
+    <p class="font-medium">Ningún bot coincide con «{{ search }}»</p>
+    <button class="btn btn-ghost btn-sm mt-3"
+            hx-post="{{ url_for('project_links_htmx') }}"
+            hx-vals='{"search": ""}'
+            hx-target="#bot-directory"
+            hx-on::before-request="document.getElementById('bot-search').value = ''">
+        Limpiar búsqueda
+    </button>
+</div>
+{% else %}
+<div class="border border-dashed border-base-300 rounded-box px-6 py-8 text-center">
+    {% if is_author %}
+    <p class="font-medium">Nadie más ha publicado bots todavía</p>
+    {% else %}
+    <p class="font-medium">Todavía no hay bots publicados</p>
+    <p class="text-sm text-base-content/70 mt-1">Si te invitaron a un estudio, usa el enlace que te compartieron.</p>
+    {% endif %}
+</div>
+{% endif %}

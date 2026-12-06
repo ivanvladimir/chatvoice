@@ -2,8 +2,252 @@
 
 {% block title %}{{metadata.title[0] | string }}{% endblock %}
 
+{% block head %}
+<style>
+    .doc-prose :is(p, li) { text-wrap: pretty; }
+    .doc-prose :is(h1, h2, h3) { text-wrap: balance; }
+    .doc-prose :is(h2, h3)[id] { scroll-margin-top: 1.5rem; }
+    .doc-prose pre { position: relative; }
+    @media (max-width: 639px) { .doc-prose pre { font-size: 0.8125rem; } }
+
+    /* Language label + copy button on example blocks */
+    .doc-prose pre[data-lang]::before {
+        content: attr(data-lang);
+        position: absolute; top: 0.5rem; right: 3rem;
+        font: 600 0.6875rem/1.5rem ui-sans-serif, system-ui, sans-serif;
+        letter-spacing: 0.02em; color: oklch(0.78 0.02 250);
+    }
+    .doc-copy {
+        position: absolute; top: 0.5rem; right: 0.5rem;
+        display: grid; place-items: center; width: 2rem; height: 2rem;
+        border-radius: var(--radius-field, 0.5rem); color: oklch(0.82 0.02 250);
+        transition: background-color 150ms ease-out, color 150ms ease-out;
+    }
+    .doc-copy:hover { background: oklch(1 0 0 / 0.1); color: white; }
+    .doc-copy:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 2px; }
+
+    /* Syntax lines: a definition, not an example */
+    .doc-prose pre:has(> code.language-sintaxis) {
+        background: var(--color-base-200); color: var(--color-base-content);
+        border: 1px solid var(--color-base-300); padding-block: 0.625rem;
+        margin-block: 0.75rem 1rem;
+    }
+
+    /* Token colours, read on the dark example slab */
+    .doc-prose .tk-cmd { color: color-mix(in oklab, var(--color-primary) 70%, white); font-weight: 700; }
+    .doc-prose .tk-kw { color: oklch(0.82 0.12 300); }
+    .doc-prose .tk-str { color: oklch(0.86 0.11 85); }
+    .doc-prose .tk-key { color: oklch(0.82 0.08 230); }
+    .doc-prose .tk-com { color: oklch(0.77 0.02 250); font-style: italic; }
+    .doc-prose code.language-sintaxis .tk-cmd { color: color-mix(in oklab, var(--color-primary) 45%, black); }
+    .doc-prose code.language-sintaxis :is(.tk-str, .tk-kw) { color: inherit; font-weight: 400; }
+
+    /* Links whose text is code: no underline through the chip */
+    .doc-prose a:has(> code) { text-decoration: none; }
+    .doc-prose a > code { color: color-mix(in oklab, var(--color-primary) 50%, black); }
+    .doc-prose a:hover > code { text-decoration: underline; text-underline-offset: 3px; }
+
+    /* Contents */
+    .doc-toc a { display: block; padding: 0.25rem 0.75rem; border-radius: var(--radius-field, 0.5rem); color: color-mix(in oklab, var(--color-base-content) 75%, transparent); text-decoration: none; }
+    .doc-toc a:hover { background: var(--color-base-200); color: var(--color-base-content); }
+    .doc-toc a[aria-current] { background: color-mix(in oklab, var(--color-primary) 12%, transparent); color: color-mix(in oklab, var(--color-primary) 55%, black); font-weight: 600; }
+    .doc-toc ul ul a { padding-left: 1.5rem; font-size: 0.8125rem; }
+</style>
+{% endblock %}
+
+{% macro toc_list(items, depth=0) %}
+<ul class="space-y-0.5">
+    {% for item in items %}
+    <li>
+        <a href="#{{ item.id }}">{{ item.name }}</a>
+        {% if item.children and depth < 1 %}{{ toc_list(item.children, depth + 1) }}{% endif %}
+    </li>
+    {% endfor %}
+</ul>
+{% endmacro %}
+
 {% block general_content %}
-<article class="prose max-w-none">
+{% if toc %}
+{% set sections = toc[0].children if toc|length == 1 else toc %}
+<div class="lg:grid lg:grid-cols-[15rem_minmax(0,1fr)] lg:gap-12">
+    <nav class="doc-toc hidden lg:block text-sm" aria-label="Contenido de la página">
+        <div class="sticky top-6 max-h-[calc(100vh-3rem)] overflow-y-auto pb-6">
+            <p class="font-semibold px-3 mb-2">Contenido</p>
+            {{ toc_list(sections) }}
+        </div>
+    </nav>
+
+    <div class="min-w-0">
+        {% if active_page == "documentation" %}
+        {% set here = request.url.path %}
+        {% set tut = url_for('page', view='tutorial').path %}
+        {% set ref = url_for('page', view='documentation').path %}
+        <nav class="mb-6" aria-label="Documentación">
+            <div class="join">
+                <a href="{{ tut }}" class="join-item btn btn-sm {{ 'btn-primary' if here == tut else 'btn-ghost border-base-300' }}" {% if here == tut %}aria-current="page"{% endif %}>Tu primer bot</a>
+                <a href="{{ ref }}" class="join-item btn btn-sm {{ 'btn-primary' if here == ref else 'btn-ghost border-base-300' }}" {% if here == ref %}aria-current="page"{% endif %}>Referencia</a>
+            </div>
+        </nav>
+        {% endif %}
+
+        <details id="contenido" class="doc-toc lg:hidden mb-6 rounded-box border border-base-300 text-sm">
+            <summary class="cursor-pointer px-4 py-3 font-semibold">Contenido</summary>
+            <div class="px-1 pb-3">{{ toc_list(sections) }}</div>
+        </details>
+
+        <article class="prose doc-prose">
+            {{content | safe}}
+        </article>
+    </div>
+</div>
+
+<a href="#contenido" id="doc-fab" hidden class="lg:hidden btn btn-circle btn-neutral shadow-lg fixed bottom-5 right-5 z-40" aria-label="Ir al contenido"
+   onclick="document.getElementById('contenido').open = true">
+    <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M4 6h16M4 12h10M4 18h7" /></svg>
+</a>
+{% else %}
+<article class="prose doc-prose">
     {{content | safe}}
 </article>
+{% endif %}
+{% endblock %}
+
+{% block scripts %}
+<script>
+(function () {
+    const article = document.querySelector('.doc-prose');
+    if (!article) return;
+
+    // ── Highlighting: build spans from text, never from HTML ──
+    function span(cls, text) { const s = document.createElement('span'); s.className = cls; s.textContent = text; return s; }
+
+    function scriptLine(out, line) {
+        const re = /("(?:[^"\\]|\\.)*"?|'(?:[^'\\]|\\.)*'?)|(#.*$)|(\|)|(\S+)/g;
+        let last = 0, expectCmd = true, m;
+        while ((m = re.exec(line))) {
+            if (m.index > last) out.push(document.createTextNode(line.slice(last, m.index)));
+            last = re.lastIndex;
+            if (m[1]) { out.push(span('tk-str', m[1])); expectCmd = false; }
+            else if (m[2]) out.push(span('tk-com', m[2]));
+            else if (m[3]) { out.push(span('tk-kw', m[3])); expectCmd = true; }
+            else if (/^(if|while)$/i.test(m[4]) && expectCmd) { out.push(span('tk-kw', m[4])); expectCmd = false; }
+            else if (/^(then|or|not)$/i.test(m[4])) { out.push(span('tk-kw', m[4])); expectCmd = m[4].toLowerCase() === 'then'; }
+            else if (expectCmd) { out.push(span('tk-cmd', m[4])); expectCmd = false; }
+            else out.push(document.createTextNode(m[4]));
+        }
+        if (last < line.length) out.push(document.createTextNode(line.slice(last)));
+    }
+
+    function commentSplit(line) {
+        // `#` starts a comment only outside quotes
+        let q = null;
+        for (let i = 0; i < line.length; i++) {
+            const c = line[i];
+            if (q) { if (c === q) q = null; }
+            else if (c === '"' || c === "'") q = c;
+            else if (c === '#' && (i === 0 || /\s/.test(line[i - 1]))) return [line.slice(0, i), line.slice(i)];
+        }
+        return [line, ''];
+    }
+
+    function yamlLine(out, line) {
+        const [body, com] = commentSplit(line);
+        const key = body.match(/^(\s*(?:-\s+)?)([\w.$-]+)(:)(.*)$/);
+        const item = body.match(/^(\s*-\s+)(\.?[a-z_]+(?:\s.*)?)$/);
+        if (key) {
+            out.push(document.createTextNode(key[1]), span('tk-key', key[2]), document.createTextNode(key[3]));
+            const v = key[4];
+            const s = v.match(/^(\s*)(["'].*["'])(\s*)$/);
+            if (s) out.push(document.createTextNode(s[1]), span('tk-str', s[2]), document.createTextNode(s[3]));
+            else out.push(document.createTextNode(v));
+        } else if (item) {
+            out.push(document.createTextNode(item[1]));
+            scriptLine(out, item[2]);
+        } else out.push(document.createTextNode(body));
+        if (com) out.push(span('tk-com', com));
+    }
+
+    function tomlLine(out, line) {
+        const [body, com] = commentSplit(line);
+        const key = body.match(/^(\s*)([\w.-]+)(\s*=\s*)(.*)$/);
+        if (key) {
+            out.push(document.createTextNode(key[1]), span('tk-key', key[2]), document.createTextNode(key[3]));
+            out.push(/^["']/.test(key[4]) ? span('tk-str', key[4]) : document.createTextNode(key[4]));
+        } else if (/^\s*\[/.test(body)) out.push(span('tk-kw', body));
+        else out.push(document.createTextNode(body));
+        if (com) out.push(span('tk-com', com));
+    }
+
+    function plainLine(out, line) {
+        const [body, com] = commentSplit(line);
+        out.push(document.createTextNode(body));
+        if (com) out.push(span('tk-com', com));
+    }
+
+    const LANGS = {
+        chatvoice: ['Guion', l => /^\s*#/.test(l) ? [span('tk-com', l)] : (o => (scriptLine(o, l), o))([])],
+        sintaxis: [null, l => (o => (scriptLine(o, l), o))([])],
+        yaml: ['YAML', l => (o => (yamlLine(o, l), o))([])],
+        toml: ['TOML', l => (o => (tomlLine(o, l), o))([])],
+        python: ['Python', l => (o => (plainLine(o, l), o))([])],
+        text: [null, l => (o => (plainLine(o, l), o))([])],
+    };
+
+    const toast = (message, type) => document.dispatchEvent(new CustomEvent('show-toast', { detail: { message, type } }));
+    const copyIcon = '<svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path stroke-linecap="round" d="M5 15V6a2 2 0 0 1 2-2h9"/></svg>';
+
+    article.querySelectorAll('pre > code[class^="language-"]').forEach(code => {
+        const lang = code.className.replace('language-', '');
+        const spec = LANGS[lang];
+        if (!spec) return;
+        const source = code.textContent;
+        const frag = document.createDocumentFragment();
+        source.replace(/\n$/, '').split('\n').forEach((line, i) => {
+            if (i) frag.append('\n');
+            frag.append(...spec[1](line));
+        });
+        code.replaceChildren(frag);
+
+        const [label] = spec;
+        if (!label) return;
+        const pre = code.parentElement;
+        pre.dataset.lang = label;
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'doc-copy';
+        btn.setAttribute('aria-label', 'Copiar código');
+        btn.innerHTML = copyIcon;
+        btn.addEventListener('click', () => {
+            navigator.clipboard.writeText(source).then(
+                () => toast('Código copiado.', 'success'),
+                () => toast('No se pudo copiar; selecciona el texto a mano.', 'error'));
+        });
+        pre.append(btn);
+    });
+
+    // ── Phone: the contents button shows once the inline contents is out of view ──
+    const fab = document.getElementById('doc-fab'), inline = document.getElementById('contenido');
+    if (fab && inline && 'IntersectionObserver' in window) {
+        new IntersectionObserver(([e]) => { fab.hidden = e.isIntersecting || e.boundingClientRect.top > 0; }).observe(inline);
+    }
+
+    // ── Contents: mark the section being read ──
+    const links = document.querySelectorAll('.doc-toc a[href^="#"]');
+    if (!links.length || !('IntersectionObserver' in window)) return;
+    const byId = id => [...links].filter(a => a.getAttribute('href') === '#' + id);
+    const heads = [...article.querySelectorAll('h2[id], h3[id]')];
+    let current = null;
+    const obs = new IntersectionObserver(() => {
+        const top = heads.filter(h => h.getBoundingClientRect().top < window.innerHeight * 0.3).pop() || heads[0];
+        if (top === current) return;
+        current = top;
+        links.forEach(a => a.removeAttribute('aria-current'));
+        // A command (h3) lights up itself, or its section if it isn't listed
+        const hit = byId(top.id);
+        const target = hit.length ? hit : byId((heads.slice(0, heads.indexOf(top) + 1).reverse().find(h => h.tagName === 'H2') || {}).id);
+        target.forEach(a => a.setAttribute('aria-current', 'location'));
+    }, { rootMargin: '0px 0px -70% 0px' });
+    heads.forEach(h => obs.observe(h));
+})();
+</script>
 {% endblock %}

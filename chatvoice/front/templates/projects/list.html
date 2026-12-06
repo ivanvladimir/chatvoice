@@ -1,128 +1,115 @@
 {% extends "base.html" %}
 
-{% block title %}Proyectos{% endblock %}
+{% block title %}Mis proyectos{% endblock %}
 
 {% block protected_htmx_config %}
 hx-post="{{ url_for('projects_list_htmx') }}"
-hx-trigger="load-protected, projectUpdated"
+hx-trigger="load-protected, projectUpdated from:body"
 hx-include="#search-form"
 hx-swap="innerHTML"
 hx-target="this"
 hx-indicator="#protected-loading"
+data-url-state
 {% endblock %}
 
 {% block protected_content %}
 {{super()}}
-{# Initial content before HTMX loads #}
 {% endblock %}
 
 {% block extra_content %}
-{# Create Project Modal - Outside protected zone so it persists #}
+{# Modals live outside the protected zone so they survive list reloads.
+   Each is opened with showModal() (x-effect), so Esc, focus and the backdrop work natively. #}
 <div x-data="projectModal()">
-    
-    <!-- Modal -->
-    <dialog x-ref="modal" 
-            class="modal" 
-            :class="{ 'modal-open': isOpen }"
-            @click.self="close()">
+    <dialog class="modal" aria-labelledby="create-title"
+            x-effect="isOpen ? ($el.open || $el.showModal()) : ($el.open && $el.close())"
+            @close="isOpen && close()">
         <div class="modal-box max-w-lg">
-            <h3 class="font-bold text-lg flex items-center gap-2">
-                <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 text-primary" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 6v6m0 0v6m0-6h6m-6 0H6" />
-                </svg>
-                Nuevo Proyecto
-            </h3>
-            <p class="py-2 text-base-content/60">Crea un nuevo proyecto para organizar tus archivos</p>
-            
-            <!-- Form Container (HTMX replaces this) -->
+            <div class="flex items-start justify-between gap-4">
+                <h2 id="create-title" class="font-bold text-lg">Crear proyecto</h2>
+                <form method="dialog"><button class="btn btn-ghost btn-sm btn-square" aria-label="Cerrar">
+                    <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
+                    </svg>
+                </button></form>
+            </div>
+            <p class="py-2 text-base-content/70">
+                Un bot nuevo a partir de la plantilla base. Después editas su <code>main.yaml</code>;
+                la <a class="link" href="{{ url_for('page', view='documentation') }}" target="_blank" rel="noopener">documentación</a> explica el formato.
+            </p>
             <div id="create-form-container">
                 {% include "projects/create_project_form.html" %}
             </div>
         </div>
-        <form method="dialog" class="modal-backdrop">
-            <button @click="close()">close</button>
-        </form>
+        <form method="dialog" class="modal-backdrop"><button aria-label="Cerrar">cerrar</button></form>
     </dialog>
 </div>
 
 <div x-data="importModal()">
-
-    <!-- Modal -->
-    <dialog x-ref="modal"
-            class="modal"
-            :class="{ 'modal-open': isOpen }"
-            @click.self="close()">
+    <dialog class="modal" aria-labelledby="import-title"
+            x-effect="isOpen ? ($el.open || $el.showModal()) : ($el.open && $el.close())"
+            @close="isOpen && close()">
         <div class="modal-box max-w-lg">
-            <h3 class="font-bold text-lg flex items-center gap-2">
-                <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 text-primary" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
-                </svg>
-                Importar Proyecto
-            </h3>
-            <p class="py-2 text-base-content/60">Clona un proyecto chatvoice desde un repositorio de GitHub o GitLab</p>
-
-            <!-- Form Container (HTMX replaces this) -->
+            <div class="flex items-start justify-between gap-4">
+                <h2 id="import-title" class="font-bold text-lg">Importar desde git</h2>
+                <form method="dialog"><button class="btn btn-ghost btn-sm btn-square" aria-label="Cerrar">
+                    <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
+                    </svg>
+                </button></form>
+            </div>
+            <p class="py-2 text-base-content/70">
+                Clona un proyecto de Chatvoice desde GitHub o GitLab. El repositorio necesita un
+                <code>main.yaml</code> en la raíz; si incluye archivos <code>.py</code>, un administrador
+                los revisará antes de que el bot pueda ejecutarse.
+            </p>
             <div id="import-form-container">
                 {% include "projects/import_project_form.html" %}
             </div>
         </div>
-        <form method="dialog" class="modal-backdrop">
-            <button @click="close()">close</button>
-        </form>
+        <form method="dialog" class="modal-backdrop"><button aria-label="Cerrar">cerrar</button></form>
     </dialog>
 </div>
 
 <div x-data="memberModal()">
-    <dialog x-ref="modal" 
-            class="modal" 
-            :class="{ 'modal-open': isOpen }"
-            @click.self="close()">
+    <dialog class="modal" aria-labelledby="members-title"
+            x-effect="isOpen ? ($el.open || $el.showModal()) : ($el.open && $el.close())"
+            @close="isOpen && close()">
         <div class="modal-box max-w-lg">
-            <h3 class="font-bold text-lg flex items-center gap-2">
-                <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 text-primary" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4.354a4 4 0 110 5.292M15 21H3v-1a6 6 0 0112 0v1zm0 0h6v-1a6 6 0 00-9-5.197m13.5-9a2.25 2.25 0 11-4.5 0 2.25 2.25 0 014.5 0z" />
-                </svg>
-                Miembros: <span x-text="projectName" class="font-normal text-base-content/70"></span>
-            </h3>
-            <p class="py-2 text-base-content/60">Añade usuarios para colaborar en el proyecto</p>
-            
-            {# Add Member Form #}
-            <form class="flex flex-col sm:flex-row gap-2 mb-6"
-                  hx-post="{{ url_for('add_member_htmx', project_uuid='00000000-0000-0000-0000-000000000000') }}"
-                  hx-target="#members-list-container"
-                  hx-swap="outerHTML"
-                  @submit.prevent="handleMemberSubmit($event)">
+            <div class="flex items-start justify-between gap-4">
+                <h2 id="members-title" class="font-bold text-lg">
+                    Miembros de <span x-text="projectName"></span>
+                </h2>
+                <form method="dialog"><button class="btn btn-ghost btn-sm btn-square" aria-label="Cerrar">
+                    <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
+                    </svg>
+                </button></form>
+            </div>
+            <p class="py-2 text-base-content/70">Los miembros ven este proyecto y sus conversaciones, y pueden probarlo aunque sea borrador. Con «Puede editar» también cambian sus archivos.</p>
 
-                <input type="hidden" name="project_uuid" :value="projectUuid" x-model="projectUuid">
-                
-                <input type="text"
-                       name="identifier"
+            <form x-ref="addForm" class="flex flex-col sm:flex-row gap-2 mb-6"
+                  @submit.prevent="handleMemberSubmit($event)">
+                <label class="sr-only" for="member-identifier">Usuario o correo</label>
+                <input id="member-identifier" type="text" name="identifier"
                        placeholder="Usuario o correo"
-                       class="input input-bordered input-sm flex-1"
-                       required />
-                
-                <select name="permission" class="select select-bordered select-sm w-full sm:w-auto">
+                       class="input input-bordered flex-1 placeholder:text-base-content/70"
+                       autofocus required />
+                <label class="sr-only" for="member-permission">Permiso</label>
+                <select id="member-permission" name="permission" class="select select-bordered w-full sm:w-auto">
                     <option value="view">Puede ver</option>
                     <option value="edit">Puede editar</option>
                 </select>
-
-                <button type="submit" class="btn btn-primary btn-sm">
-                    Añadir
-                </button>
+                <button type="submit" class="btn btn-primary">Añadir</button>
             </form>
 
-            <div class="divider text-xs">MIEMBROS ACTUALES</div>
-
-            {# Container where the member list will be loaded #}
+            <h3 class="text-sm font-medium mb-2">Con acceso</h3>
             <div id="members-list-container" class="max-h-60 overflow-y-auto">
                 <div class="flex justify-center py-4">
                     <span class="loading loading-spinner loading-sm text-primary"></span>
                 </div>
             </div>
         </div>
-        <form method="dialog" class="modal-backdrop">
-            <button @click="close()">close</button>
-        </form>
+        <form method="dialog" class="modal-backdrop"><button aria-label="Cerrar">cerrar</button></form>
     </dialog>
 </div>
 {% endblock %}
@@ -132,21 +119,22 @@ hx-indicator="#protected-loading"
 function projectModal() {
     return {
         isOpen: false,
-        
+
         init() {
-            // Listen for events to open/close modal
             document.addEventListener('openCreateModal', () => this.open());
+            // Home links here with ?accion=crear to open this modal directly.
+            if (new URLSearchParams(location.search).get('accion') === 'crear') this.open();
             document.addEventListener('closeCreateModal', () => this.close());
-            document.addEventListener('projectCreated', () => this.close());
+            document.body.addEventListener('projectCreated', () => this.close());
         },
-        
+
         open() {
             this.isOpen = true;
         },
-        
+
         close() {
             this.isOpen = false;
-            // Reset form after animation
+            // Reset the form after the close animation
             setTimeout(() => {
                 const container = document.getElementById('create-form-container');
                 if (container) {
@@ -166,8 +154,9 @@ function importModal() {
 
         init() {
             document.addEventListener('openImportModal', () => this.open());
+            if (new URLSearchParams(location.search).get('accion') === 'importar') this.open();
             document.addEventListener('closeImportModal', () => this.close());
-            document.addEventListener('projectCreated', () => this.close());
+            document.body.addEventListener('projectCreated', () => this.close());
         },
 
         open() {
@@ -191,6 +180,8 @@ function importModal() {
 
 function memberModal() {
     const placeholderUuid = '00000000-0000-0000-0000-000000000000';
+    const addUrl = "{{ url_for('add_member_htmx', project_uuid='00000000-0000-0000-0000-000000000000') }}";
+    const listUrl = "{{ url_for('get_members_list_htmx', project_uuid='00000000-0000-0000-0000-000000000000') }}";
     return {
         isOpen: false,
         projectUuid: null,
@@ -198,7 +189,9 @@ function memberModal() {
 
         init() {
             document.addEventListener('openMemberModal', (e) => this.open(e.detail));
-            document.addEventListener('memberUpdated', () => this.reloadList());
+            document.body.addEventListener('memberUpdated', () => this.reloadList());
+            // Only a successful add clears the field; on error the typed value stays to fix.
+            document.body.addEventListener('memberAdded', () => this.$refs.addForm.reset());
         },
 
         open(detail) {
@@ -213,17 +206,12 @@ function memberModal() {
             this.isOpen = false;
             this.projectUuid = null;
             this.projectName = '';
+            this.$refs.addForm.reset();
         },
 
-        // Intercept form submit to inject the dynamic project_uuid into the hx-post url
         handleMemberSubmit(event) {
-            const form = event.target;
-            const url = form.getAttribute('hx-post').replace(placeholderUuid, this.projectUuid);
-            form.setAttribute('hx-post', url);
-
-            // Let HTMX handle the actual submission natively after we fix the URL
-            htmx.ajax('POST', url, {
-                source: form,
+            htmx.ajax('POST', addUrl.replace(placeholderUuid, this.projectUuid), {
+                source: event.target,
                 target: '#members-list-container',
                 swap: 'outerHTML'
             });
@@ -231,16 +219,43 @@ function memberModal() {
 
         reloadList() {
             if (!this.projectUuid) return;
-            const listContainer = document.getElementById('members-list-container');
-            if (listContainer) {
-              htmx.ajax('GET', "{{url_for('get_members_list_htmx', project_uuid='00000000-0000-0000-0000-000000000000')}}".replace(placeholderUuid, this.projectUuid), {
-                    target: listContainer,
-                    swap: 'outerHTML'
-                });
-            }
+            htmx.ajax('GET', listUrl.replace(placeholderUuid, this.projectUuid), {
+                target: '#members-list-container',
+                swap: 'outerHTML'
+            });
         }
     }
 }
+
+// Confirmations for actions that change who can reach a bot or remove it.
+(() => {
+    const app = () => Alpine.$data(document.body);
+    document.body.addEventListener('projectCreated', (e) => {
+        const d = e.detail || {};
+        if (!d.name) return;
+        app().showToast(`«${d.name}» creado como borrador: solo tú y tu equipo pueden abrirlo.`, 'success', d.files_url
+            ? { label: 'Abrir archivos', run: () => { location.href = d.files_url; } }
+            : null);
+    });
+    document.body.addEventListener('projectToggled', (e) => {
+        const d = e.detail || {};
+        app().showToast(d.published
+            ? `«${d.name}» publicado: ya aparece para cualquier persona con cuenta.`
+            : `«${d.name}» pasó a borrador: solo tú y tu equipo pueden abrirlo.`, 'success');
+    });
+    document.body.addEventListener('projectDeleted', (e) => {
+        const d = e.detail || {};
+        app().showToast(`«${d.name}» eliminado.`, 'info', d.restore_url ? {
+            label: 'Deshacer',
+            run: () => htmx.ajax('POST', d.restore_url, { swap: 'none' })
+        } : null);
+    });
+    document.body.addEventListener('memberPermission', () => {
+        app().showToast('Permiso actualizado.', 'success');
+    });
+    document.body.addEventListener('projectRestored', (e) => {
+        app().showToast(`«${(e.detail || {}).name}» recuperado.`, 'success');
+    });
+})();
 </script>
 {% endblock %}
-

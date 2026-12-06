@@ -25,7 +25,10 @@ _ALLOWED_ATTRIBUTES["a"] |= {"data-url-for", "data-url-for-params"}
 
 def render_markdown(content_text: str) -> tuple[markdown.Markdown, str]:
     """Convert markdown text to sanitized HTML. Returns (md, safe_html)."""
-    md = markdown.Markdown(extensions=["meta", "tables", "fenced_code", "footnotes"])
+    # toc + attr_list give headings stable ids (`## Título { #id }`) to link to.
+    md = markdown.Markdown(
+        extensions=["meta", "tables", "fenced_code", "footnotes", "attr_list", "toc"]
+    )
     content_html = md.convert(content_text)
     content_html = nh3.clean(content_html, attributes=_ALLOWED_ATTRIBUTES)
     return md, content_html
@@ -68,6 +71,7 @@ def render_markdown_page(
     context_ = {
         "content": content_html,
         "metadata": md.Meta,
+        "toc": md.toc_tokens if md.Meta.get("toc") else [],
         "scope": "public",
         "active_page": "main" if is_main else md.Meta.get("active_page", [None])[0],
         "active_menu": None if is_main else md.Meta.get("active_menu", [None])[0],

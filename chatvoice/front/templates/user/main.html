@@ -23,4 +23,13 @@ hx-indicator="#protected-loading"
 {% endblock %}
 
 {% block scripts %}
+<script>
+    // "/" focuses the bot search, unless the user is already typing somewhere.
+    document.addEventListener('keydown', (e) => {
+        if (e.key !== '/' || e.ctrlKey || e.metaKey || e.altKey) return;
+        if (e.target.closest('input, textarea, select, [contenteditable]')) return;
+        const search = document.getElementById('bot-search');
+        if (search) { e.preventDefault(); search.focus(); }
+    });
+</script>
 {% endblock %}

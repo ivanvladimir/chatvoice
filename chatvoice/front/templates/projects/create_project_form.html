@@ -1,96 +1,88 @@
+{% set bad = bad or [] %}
 {# ─── ERRORS ─── #}
 {% if errors %}
-<div class="alert alert-error mb-4">
-    <svg xmlns="http://www.w3.org/2000/svg" class="stroke-current shrink-0 h-5 w-5" fill="none" viewBox="0 0 24 24">
-        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 14l2-2m0 0l2-2m-2 2l-2-2m2 2l2 2m7-2a9 9 0 11-18 0 9 9 0 0118 0z" />
-    </svg>
-    <div>
-        <h4 class="font-bold">Errores</h4>
-        <ul class="text-sm mt-1 list-disc list-inside">
-            {% for error in errors %}
-            <li>{{ error }}</li>
-            {% endfor %}
-        </ul>
-    </div>
+<div role="alert" class="alert alert-error mb-4">
+    <ul class="text-sm list-disc list-inside">
+        {% for error in errors %}
+        <li>{{ error }}</li>
+        {% endfor %}
+    </ul>
 </div>
 {% endif %}
 
 {# ─── FORM ─── #}
+{# The identifier follows the name until the author edits it by hand. #}
 <form hx-post="{{ url_for('create_project_htmx') }}"
       hx-target="#create-form-container"
       hx-indicator="#create-loading"
-      class="space-y-4">
-    
-    <!-- Project Name -->
+      class="space-y-4"
+      x-data="{
+          name: {{ (name or '') | tojson | forceescape }},
+          key: {{ (project_name or '') | tojson | forceescape }},
+          keyEdited: {{ 'true' if project_name else 'false' }},
+          description: {{ (description or '') | tojson | forceescape }},
+          slug(text) {
+              return text.normalize('NFKD').replace(/[̀-ͯ]/g, '').toLowerCase()
+                  .replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 100);
+          },
+      }">
+
     <div class="form-control w-full">
-        <label class="label">
-            <span class="label-text font-medium">Nombre del proyecto <span class="text-error">*</span></span>
-            <span class="label-text-alt text-base-content/40">Máx. 100 caracteres</span>
+        <label class="label text-base-content" for="create-name">
+            <span class="label-text font-medium">Nombre</span>
+            <span class="label-text-alt text-base-content/70">Máx. 100 caracteres</span>
         </label>
-        <input type="text" 
-               name="name" 
-               placeholder="Mi Proyecto" 
-               class="input input-bordered w-full {{ 'input-error' if errors else '' }}"
-               value="{{ name | default('') }}"
-               required 
-               maxlength="100"
-               autofocus />
+        <input id="create-name" type="text" name="name"
+               placeholder="Ej.: Acompañamiento emocional"
+               class="input input-bordered w-full placeholder:text-base-content/70 {{ 'input-error' if 'name' in bad }}"
+               {% if 'name' in bad %}aria-invalid="true"{% endif %}
+               x-model="name"
+               @input="if (!keyEdited) key = slug(name)"
+               required maxlength="100" autofocus />
     </div>
-    
-    <!-- Directory Path -->
+
     <div class="form-control w-full">
-        <label class="label">
-            <span class="label-text font-medium">Nombre clave de projecto <span class="text-error">*</span></span>
-            <span class="label-text-alt text-base-content/40">No usar espacios</span>
+        <label class="label text-base-content" for="create-key">
+            <span class="label-text font-medium">Dirección del bot</span>
+            <span class="label-text-alt text-base-content/70">Forma parte de la URL del bot</span>
         </label>
         <div class="join w-full">
-            <span class="join-item bg-base-200 text-base-content/50 px-3 text-sm">📁</span>
-            <input type="text" 
-                   name="project_name" 
-                   placeholder="mi_proyecto" 
-                   class="input input-bordered join-item w-full {{ 'input-error' if errors else '' }}"
-                   value="{{ project_name | default('') }}"
-                   required 
-                   maxlength="500" />
+            <span class="join-item flex items-center bg-base-200 px-3 text-sm text-base-content font-mono"
+                  aria-hidden="true" x-text="`${location.host}/chat/${username || '…'}/`">/chat/…/</span>
+            <input id="create-key" type="text" name="project_name"
+                   placeholder="se genera a partir del nombre"
+                   class="input input-bordered join-item w-full font-mono placeholder:text-base-content/70 {{ 'input-error' if 'project_name' in bad }}"
+                   {% if 'project_name' in bad %}aria-invalid="true"{% endif %}
+                   x-model="key"
+                   @input="keyEdited = true"
+                   @blur="key = slug(key)"
+                   aria-describedby="create-key-help"
+                   required maxlength="100" />
         </div>
-        <label class="label">
-            <span class="label-text-alt text-base-content/40">Ej: mi_conversacion, conversacion</span>
-        </label>
+        <p id="create-key-help" class="text-sm text-base-content/70 mt-1">
+            Minúsculas, números y guiones. No se puede cambiar después.
+        </p>
     </div>
-    
-    <!-- Description -->
+
     <div class="form-control w-full">
-        <label class="label">
+        <label class="label text-base-content" for="create-description">
             <span class="label-text font-medium">Descripción</span>
-            <span class="label-text-alt text-base-content/40">Opcional</span>
+            <span class="label-text-alt text-base-content/70">Opcional</span>
         </label>
-        <textarea name="description" 
-                  class="textarea textarea-bordered w-full h-24"
-                  placeholder="Describe brevemente tu proyecto..."
-                  maxlength="500">{{ description | default('') }}</textarea>
-        <label class="label">
-            <span></span>
-            <span class="label-text-alt text-base-content/40" 
-                  x-data="{ count: {{ description | length if description else 0 }} }"
-                  x-text="`${$el.closest('.form-control').querySelector('textarea').value.length}/500`">
-            </span>
-        </label>
+        <textarea id="create-description" name="description"
+                  class="textarea textarea-bordered w-full h-24 placeholder:text-base-content/70"
+                  placeholder="Para qué es el bot y quién lo usará"
+                  x-model="description"
+                  maxlength="500"></textarea>
+        <p class="text-sm text-base-content/70 text-right mt-1 tabular-nums" aria-live="polite"
+           x-text="`${description.length}/500`">0/500</p>
     </div>
-    
-    <!-- Actions -->
+
     <div class="modal-action">
-        <button type="button" 
-                class="btn"
-                @click="document.dispatchEvent(new CustomEvent('closeCreateModal'))">
-            Cancelar
-        </button>
-        <button type="submit" 
-                class="btn btn-primary"
-                id="create-submit-btn">
-            <span id="create-loading" class="loading loading-spinner loading-xs hidden"></span>
-            <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 6v6m0 0v6m0-6h6m-6 0H6" />
-            </svg>
+        <button type="button" class="btn"
+                @click="document.dispatchEvent(new CustomEvent('closeCreateModal'))">Cancelar</button>
+        <button type="submit" class="btn btn-primary relative px-8" id="create-submit-btn">
+            <span id="create-loading" class="htmx-indicator loading loading-spinner loading-xs absolute left-3"></span>
             Crear proyecto
         </button>
     </div>

@@ -1,265 +1,254 @@
-{# ─── LOADING INDICATOR ─── #}
-<div class="relative"
-     x-data="{ conversationsView: localStorage.getItem('conversationsView') || 'list' }"
-     x-effect="localStorage.setItem('conversationsView', conversationsView)">
-    <span id="protected-loading" class="loading loading-spinner loading-lg absolute top-24 left-1/2 -translate-x-1/2 hidden z-50 text-primary"></span>
+{# One list view; dates are already in the viewer's timezone (X-Timezone header). #}
+{% set tags_row = true %}
+{% set list_url = url_for(list_endpoint, **list_endpoint_kwargs) %}
+{% set f = filters if filters is defined else {} %}
+{% set filtering = f.bot or f.tag or f.q %}
+{% set deletable = conversations | selectattr('can_delete') | list %}
+{% macro page_href(p) -%}
+?{{ {'page': p, 'bot': f.bot or '', 'tag': f.tag or '', 'q': f.q or ''}.items() | selectattr(1) | list | urlencode }}
+{%- endmacro %}
+<div x-data="conversationList({{ {'url': list_url|string, 'page': page, 'bot': f.bot or '', 'tag': f.tag or '', 'q': f.q or '', 'uuids': deletable | map(attribute='uuid') | map('string') | list}|tojson|forceescape }})"
+     @conversation-deleted.camel.document.debounce.300ms="reload()">
 
-    <div class="flex items-center justify-between gap-2 mb-6">
-        <h1 class="text-2xl font-bold">{{ page_title }}</h1>
-
-        {% if conversations %}
-        <div class="join">
-            <button type="button"
-                    class="join-item btn btn-sm"
-                    :class="conversationsView === 'card' ? 'btn-active' : 'btn-ghost'"
-                    title="Vista de tarjetas"
-                    @click="conversationsView = 'card'">
-                <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2V6zM14 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2V6zM4 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2v-2zM14 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2v-2z" />
-                </svg>
-            </button>
-            <button type="button"
-                    class="join-item btn btn-sm"
-                    :class="conversationsView === 'list' ? 'btn-active' : 'btn-ghost'"
-                    title="Vista de lista"
-                    @click="conversationsView = 'list'">
-                <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6h16M4 12h16M4 18h16" />
-                </svg>
-            </button>
+    <div class="flex flex-wrap items-end justify-between gap-x-4 gap-y-3 mb-6">
+        <div class="min-w-0">
+            <h1 class="text-2xl font-bold focus:outline-none" tabindex="-1">{{ page_title }}</h1>
+            <p class="text-sm text-base-content/70 mt-1 text-pretty" aria-live="polite">
+                {{ total_count }} conversaci{{ 'ón' if total_count == 1 else 'ones' }}{% if filtering %} con estos filtros{% endif %}
+                {% if not show_user %}· Cada conversación la ves tú y el equipo que creó el bot.{% endif %}
+            </p>
+            {% if can_annotate %}
+            <p class="text-sm text-base-content/70 text-pretty">Las etiquetas y los documentos son notas de análisis para el equipo. «En curso»: la conversación no se cerró.</p>
+            {% endif %}
         </div>
-        {% endif %}
+
+        <div class="flex flex-wrap items-center gap-2">
+            {% if list_endpoint_kwargs.project_uuid %}
+            <a href="{{ url_for('show_project_filtered_conversations', project_uuid=list_endpoint_kwargs.project_uuid) }}" class="btn btn-sm btn-ghost">Filtrar</a>
+            {% endif %}
+            {% if filters is defined %}
+            <label class="input input-sm w-52">
+                <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 opacity-70" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-4.35-4.35M17 11a6 6 0 11-12 0 6 6 0 0112 0z" /></svg>
+                <input type="search" placeholder="Buscar en los mensajes" aria-label="Buscar en los mensajes"
+                       x-model="q" @input.debounce.400ms="go(1)" />
+            </label>
+            {% endif %}
+            {% if f.bots and f.bots|length > 1 %}
+            <select class="select select-sm w-auto" aria-label="Filtrar por bot" x-model="bot" @change="go(1)">
+                <option value="">Todos los bots</option>
+                {% for value, label in f.bots %}<option value="{{ value }}">{{ label }}</option>{% endfor %}
+            </select>
+            {% endif %}
+            {% if can_annotate and f.tags %}
+            <select class="select select-sm w-auto" aria-label="Filtrar por etiqueta" x-model="tag" @change="go(1)">
+                <option value="">Todas las etiquetas</option>
+                {% for t in f.tags %}<option value="{{ t }}">{{ t }}</option>{% endfor %}
+            </select>
+            {% endif %}
+        </div>
     </div>
+
+    {% if can_annotate %}
+    {# suggestions for the tag inputs and the "Nuevo documento" kind #}
+    <datalist id="known-tags">
+        {% for t in (known_tags if known_tags is defined else []) %}<option value="{{ t }}"></option>{% endfor %}
+    </datalist>
+    <datalist id="document-kinds">
+        {% for kind in (conversations | map(attribute='documents') | sum(start=[]) | map(attribute='kind') | list + ['resumen', 'sentimiento', 'nota']) | unique %}
+        <option value="{{ kind }}"></option>
+        {% endfor %}
+    </datalist>
+    {% endif %}
 
     {% if conversations %}
-    <template x-if="conversationsView === 'card'">
-    <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-        {% for conversation in conversations %}
-        <div class="card bg-base-200 hover:bg-base-300 transition-colors shadow-sm hover:shadow-md"
-             id="conversation-card-{{ conversation.id }}">
-            <div class="card-body p-4">
-                <div class="flex items-start justify-between gap-2">
-                    <span class="badge {{ 'badge-ghost' if conversation.ended_at else 'badge-success' }} badge-sm">
-                        {{ 'Finalizada' if conversation.ended_at else 'En curso' }}
-                    </span>
+    {% if deletable|length > 1 %}
+    <label class="inline-flex items-center gap-2 mb-2 px-1 py-2 text-sm cursor-pointer">
+        <input type="checkbox" class="checkbox checkbox-sm rounded-[0.25rem]"
+               :checked="allSelected()" :indeterminate.prop="someSelected()"
+               @change="toggleAll($event.target.checked)" />
+        Seleccionar las de esta página
+    </label>
+    {% endif %}
 
-                    {% if conversation.can_delete %}
-                    <button type="button"
-                            class="btn btn-ghost btn-xs btn-square text-error/40 hover:text-error"
-                            title="Eliminar conversación"
-                            @click="document.dispatchEvent(new CustomEvent('openConfirmModal', {
-                                detail: {
-                                    title: 'Eliminar conversación',
-                                    message: '¿Estás seguro de eliminar esta conversación?',
-                                    confirmLabel: 'Eliminar',
-                                    method: 'DELETE',
-                                    url: '{{ url_for('delete_conversation_htmx', conversation_uuid=conversation.uuid) }}',
-                                    target: '#conversation-card-{{ conversation.id }}',
-                                    swap: 'delete'
-                                }
-                            }))">
-                        <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
-                        </svg>
-                    </button>
-                    {% else %}
-                    <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 text-base-content/30" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
-                    </svg>
-                    {% endif %}
-                </div>
+    {% for day, group in conversations | groupby('day') | reverse %}
+    <section class="mb-6" aria-labelledby="day-{{ loop.index }}">
+        <h2 id="day-{{ loop.index }}" class="text-sm font-semibold text-base-content/70 mb-2 px-1">{{ group[0].day_label }}</h2>
+        <ul class="border border-base-300 rounded-box divide-y divide-base-300 bg-base-100">
+            {% for conversation in group %}
+            {% set bot_name = conversation.project.name if conversation.project else conversation.script_name %}
+            {% set when = conversation.local_started.strftime('%d/%m/%Y %H:%M') %}
+            {% set title = ('“' ~ (conversation.first_message | truncate(140)) ~ '”') if conversation.first_message else bot_name %}
+            <li class="group/row relative has-[[aria-expanded=true]]:z-20 flex max-sm:flex-wrap items-start sm:items-center gap-x-3 gap-y-1 p-3 sm:px-4 transition-colors hover:bg-base-200/60 first:rounded-t-box last:rounded-b-box"
+                :class="selected.includes('{{ conversation.uuid }}') && 'bg-primary/10 hover:bg-primary/15'"
+                id="conversation-row-{{ conversation.id }}">
+                {% if deletable %}
+                <label class="relative z-10 shrink-0 -m-2.5 p-2.5 max-sm:-m-3 max-sm:p-3 cursor-pointer {{ '' if conversation.can_delete else 'invisible' }}">
+                    <input type="checkbox" class="checkbox checkbox-sm rounded-[0.25rem]"
+                           value="{{ conversation.uuid }}" x-model="selected"
+                           aria-label="Seleccionar conversación con {{ bot_name }} del {{ when }}" />
+                </label>
+                {% endif %}
 
-                <a href="{{ url_for('conversation_view', conversation_uuid=conversation.uuid) }}" class="block hover:opacity-80 transition-opacity">
-                    <h3 class="card-title text-base truncate mt-2">{{ conversation.script_name }}</h3>
-
-                    {% if show_user %}
-                    <p class="text-sm text-base-content/60 truncate">@{{ conversation.user_username }}</p>
-                    {% endif %}
-
-                    <p class="text-xs text-base-content/40 mt-2">
-                        <time datetime="{{ conversation.started_at.isoformat() }}" data-local="datetime">{{ conversation.started_at.strftime('%d/%m/%Y %H:%M') }}</time>
-                    </p>
-                </a>
-
-                {% include "user/_conversation_tags.html" %}
-
-                <div class="mt-3 pt-2 border-t border-base-300/50">
-                    <div class="flex items-center justify-between mb-1">
-                        <span class="text-xs font-medium text-base-content/50">Documentos</span>
-                        <button type="button"
-                                class="btn btn-ghost btn-xs"
-                                @click="document.dispatchEvent(new CustomEvent('openDocumentModal', {
-                                    detail: { uuid: '{{ conversation.uuid }}' }
-                                }))">
-                            + Añadir
-                        </button>
+                <div class="min-w-0 flex-1 flex flex-col sm:flex-row sm:items-center gap-x-4 gap-y-1.5">
+                    <div class="min-w-0 flex-1">
+                        {# the link covers the row (after:inset-0); controls sit above it with z-10 #}
+                        <a href="{{ url_for('conversation_view', conversation_uuid=conversation.uuid) }}"
+                           class="font-medium line-clamp-2 sm:line-clamp-1 break-words hover:underline after:absolute after:inset-0 after:content-['']"
+                           aria-label="Conversación con {{ bot_name }} del {{ when }}: {{ title }}">{{ title }}</a>
+                        <p class="text-sm text-base-content/70 truncate">
+                            {% if conversation.first_message %}<span class="font-medium text-base-content/80">{{ bot_name }}</span> · {% endif %}
+                            {% if show_user %}@{{ conversation.user_username }} · {% endif %}
+                            {{ conversation.turn_count }} {{ 'mensaje' if conversation.turn_count == 1 else 'mensajes' }}
+                            {% if conversation.duration_label %} · {{ conversation.duration_label }}{% endif %}
+                            {% if not conversation.ended_at %} · <span class="badge badge-success badge-sm align-middle">En curso</span>{% endif %}
+                        </p>
                     </div>
-                    <ul class="space-y-1" id="conversation-documents-list-{{ conversation.id }}">
-                        {% for doc in conversation.documents %}
-                        {% include "user/_conversation_document_item.html" %}
-                        {% else %}
-                        <li class="text-xs text-base-content/30 italic" id="conversation-documents-empty-{{ conversation.id }}">
-                            Sin documentos
-                        </li>
-                        {% endfor %}
-                    </ul>
-                </div>
-            </div>
-        </div>
-        {% endfor %}
-    </div>
-    </template>
 
-    <template x-if="conversationsView === 'list'">
-    <div class="flex flex-col border border-base-300 rounded-box overflow-visible">
-        {% for conversation in conversations %}
-        <div class="flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-3 p-3 transition-colors {{ loop.cycle('bg-base-100', 'bg-base-200') }} hover:bg-base-300 {{ 'first:rounded-t-box' if loop.first }} {{ 'last:rounded-b-box' if loop.last }}"
-             id="conversation-row-{{ conversation.id }}">
-            <div class="flex items-start gap-2 min-w-0 sm:flex-1">
-                <span class="badge {{ 'badge-ghost' if conversation.ended_at else 'badge-success' }} badge-sm shrink-0 mt-0.5">
-                    {{ 'Finalizada' if conversation.ended_at else 'En curso' }}
-                </span>
-
-                <a href="{{ url_for('conversation_view', conversation_uuid=conversation.uuid) }}"
-                   class="min-w-0 hover:opacity-80 transition-opacity">
-                    <p class="font-medium truncate">{{ conversation.script_name }}</p>
-                    {% if show_user %}
-                    <p class="text-xs text-base-content/60 truncate">@{{ conversation.user_username }}</p>
+                    {% if can_annotate %}
+                    <div class="relative z-10 sm:max-w-[40%] sm:shrink-0">{% include "user/_conversation_tags.html" %}</div>
                     {% endif %}
-                </a>
-            </div>
+                </div>
 
-            {% include "user/_conversation_tags.html" %}
+                {# fixed-width action column so times line up; on phones its own line under the text #}
+                <div class="relative z-10 flex items-center justify-end gap-1 shrink-0 sm:w-52 max-sm:w-full max-sm:pl-8">
+                    <time class="text-sm text-base-content/70 tabular-nums mr-1 max-sm:mr-auto"
+                          datetime="{{ conversation.started_at.isoformat() }}">{{ conversation.local_started.strftime('%H:%M') }}</time>
 
-            <div class="flex items-center justify-end gap-3 sm:shrink-0">
-                <time class="text-xs text-base-content/40 whitespace-nowrap"
-                      datetime="{{ conversation.started_at.isoformat() }}" data-local="datetime">
-                    {{ conversation.started_at.strftime('%d/%m/%Y %H:%M') }}
-                </time>
+                    {% if can_annotate %}
+                    <button type="button" class="sm:hidden btn btn-ghost btn-square size-11"
+                            aria-label="Añadir etiqueta"
+                            @click="document.dispatchEvent(new CustomEvent('open-tag-input', { detail: {{ conversation.id }} }))">
+                        <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M7 7h.01M7 3h5a1.99 1.99 0 011.414.586l7 7a2 2 0 010 2.828l-7 7a2 2 0 01-2.828 0l-7-7A1.994 1.994 0 013 12V7a4 4 0 014-4z" /></svg>
+                    </button>
 
-                <div class="flex items-center gap-1 shrink-0">
-                    <div class="dropdown dropdown-end">
-                        <div tabindex="0" role="button" class="btn btn-ghost btn-xs gap-1">
-                            <svg xmlns="http://www.w3.org/2000/svg" class="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                    <div class="relative" x-data="{ open: false }" @keydown.escape.stop="open = false; $refs.trigger.focus()" @click.outside="open = false">
+                        <button type="button" x-ref="trigger" class="btn btn-ghost btn-sm max-sm:btn-square max-sm:size-11 gap-1 font-normal sm:w-32 sm:justify-end"
+                                :aria-expanded="open" aria-haspopup="true" @click="open = !open"
+                                aria-label="Documentos ({{ conversation.documents|length }})">
+                            <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
                                 <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
                             </svg>
-                            {{ conversation.documents|length }}
-                        </div>
-                        <div tabindex="0" class="dropdown-content z-10 menu p-3 shadow bg-base-100 border border-base-300 rounded-box w-64">
-                            <div class="flex items-center justify-between mb-1">
-                                <span class="text-xs font-medium text-base-content/50">Documentos</span>
-                                <button type="button"
-                                        class="btn btn-ghost btn-xs"
-                                        @click="document.dispatchEvent(new CustomEvent('openDocumentModal', {
-                                            detail: { uuid: '{{ conversation.uuid }}' }
-                                        }))">
-                                    + Añadir
+                            <span class="max-sm:sr-only">Documentos</span>
+                            {% if conversation.documents %}<span class="tabular-nums max-sm:absolute max-sm:top-1 max-sm:right-1 max-sm:text-xs">{{ conversation.documents|length }}</span>{% endif %}
+                        </button>
+                        <div x-show="open" x-cloak x-transition.opacity.duration.100ms
+                             class="absolute right-0 top-full mt-1 z-30 p-3 shadow-lg bg-base-100 border border-base-300 rounded-box w-72">
+                            <div class="flex items-center justify-between mb-2">
+                                <span class="text-sm font-medium">Documentos</span>
+                                <button type="button" class="btn btn-ghost btn-sm"
+                                        @click="open = false; document.dispatchEvent(new CustomEvent('openDocumentModal', { detail: { uuid: '{{ conversation.uuid }}' } }))">
+                                    + Documento
                                 </button>
                             </div>
                             <ul class="space-y-1" id="conversation-documents-list-{{ conversation.id }}">
                                 {% for doc in conversation.documents %}
                                 {% include "user/_conversation_document_item.html" %}
                                 {% else %}
-                                <li class="text-xs text-base-content/30 italic" id="conversation-documents-empty-{{ conversation.id }}">
-                                    Sin documentos
-                                </li>
+                                <li class="text-sm text-base-content/70" id="conversation-documents-empty-{{ conversation.id }}">Sin documentos</li>
                                 {% endfor %}
                             </ul>
                         </div>
                     </div>
+                    {% endif %}
 
                     {% if conversation.can_delete %}
                     <button type="button"
-                            class="btn btn-ghost btn-xs btn-square text-error/40 hover:text-error"
+                            class="btn btn-ghost btn-sm btn-square max-sm:size-11 text-base-content/70 hover:text-error focus-visible:text-error"
+                            aria-label="Eliminar conversación con {{ bot_name }} del {{ when }}"
                             title="Eliminar conversación"
-                            @click="document.dispatchEvent(new CustomEvent('openConfirmModal', {
-                                detail: {
-                                    title: 'Eliminar conversación',
-                                    message: '¿Estás seguro de eliminar esta conversación?',
-                                    confirmLabel: 'Eliminar',
-                                    method: 'DELETE',
-                                    url: '{{ url_for('delete_conversation_htmx', conversation_uuid=conversation.uuid) }}',
-                                    target: '#conversation-row-{{ conversation.id }}',
-                                    swap: 'delete'
-                                }
-                            }))">
-                        <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                            @click="document.dispatchEvent(new CustomEvent('openConfirmModal', { detail: {{ {
+                                'title': 'Eliminar conversación',
+                                'message': 'Se borrará para siempre la conversación con ' ~ bot_name ~ ' del ' ~ when ~ ', con sus mensajes y documentos, también para el equipo del bot. No se puede deshacer.',
+                                'confirmLabel': 'Eliminar para siempre',
+                                'method': 'DELETE',
+                                'url': url_for('delete_conversation_htmx', conversation_uuid=conversation.uuid)|string,
+                                'target': '#conversation-row-' ~ conversation.id,
+                                'swap': 'delete'
+                            }|tojson|forceescape }} }))">
+                        <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
                             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
                         </svg>
                     </button>
-                    {% else %}
-                    <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4 text-base-content/30" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
-                    </svg>
                     {% endif %}
                 </div>
-            </div>
-        </div>
-        {% endfor %}
-    </div>
-    </template>
-
-    {# ─── PAGINATION ─── #}
-    {% if total_pages > 1 %}
-    <div class="flex justify-center mt-8">
-        <div class="join">
-            {% if page > 1 %}
-            <button class="join-item btn btn-sm"
-                    hx-post="{{ url_for(list_endpoint, **list_endpoint_kwargs) }}"
-                    hx-vals='{"page": {{ page - 1 }}}'
-                    hx-target="#protected-content"
-                    hx-indicator="#protected-loading">
-                <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 19l-7-7 7-7" />
-                </svg>
-            </button>
-            {% endif %}
-
-            {% for p in range(1, total_pages + 1) %}
-                {% if p == page %}
-                <button class="join-item btn btn-sm btn-primary">{{ p }}</button>
-                {% elif p <= 3 or p >= total_pages - 2 or (p >= page - 1 and p <= page + 1) %}
-                <button class="join-item btn btn-sm"
-                        hx-post="{{ url_for(list_endpoint, **list_endpoint_kwargs) }}"
-                        hx-vals='{"page": {{ p }}}'
-                        hx-target="#protected-content"
-                        hx-indicator="#protected-loading">
-                    {{ p }}
-                </button>
-                {% elif p == 4 or p == total_pages - 3 %}
-                <button class="join-item btn btn-sm btn-disabled">...</button>
-                {% endif %}
+            </li>
             {% endfor %}
+        </ul>
+    </section>
+    {% endfor %}
 
-            {% if page < total_pages %}
-            <button class="join-item btn btn-sm"
-                    hx-post="{{ url_for(list_endpoint, **list_endpoint_kwargs) }}"
-                    hx-vals='{"page": {{ page + 1 }}}'
-                    hx-target="#protected-content"
-                    hx-indicator="#protected-loading">
-                <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7" />
-                </svg>
-            </button>
-            {% endif %}
+    {# ─── BULK ACTIONS ─── #}
+    {% if deletable %}
+    <div x-show="selected.length" x-cloak
+         class="sticky bottom-4 z-40 flex flex-wrap items-center gap-2 p-3 mb-4 rounded-box border border-base-300 bg-base-100 shadow-lg">
+        <span class="text-sm font-medium mr-auto" x-text="selected.length === 1 ? '1 seleccionada' : `${selected.length} seleccionadas`"></span>
+        {% if can_annotate %}
+        <form class="join" @submit.prevent="bulkTag()">
+            <input type="text" x-model="bulkTagValue" list="known-tags" class="join-item input input-sm w-36"
+                   placeholder="etiqueta" aria-label="Etiqueta para las seleccionadas" />
+            <button type="submit" class="join-item btn btn-sm" :disabled="!bulkTagValue.trim() || busy">Etiquetar</button>
+        </form>
+        {% endif %}
+        <div class="flex gap-2">
+            <button type="button" class="btn btn-sm btn-error btn-outline" :disabled="busy" @click="bulkDelete()">Eliminar</button>
+            <button type="button" class="btn btn-sm btn-ghost" @click="selected = []">Cancelar</button>
         </div>
     </div>
     {% endif %}
 
-    <div class="text-center text-base-content/50 text-sm mt-4">
-        {{ total_count }} conversaci{{ 'ón' if total_count == 1 else 'ones' }}
+    {# ─── PAGINATION: real links (open in a new tab), enhanced to swap in place ─── #}
+    {% if total_pages > 1 %}
+    <nav class="flex justify-center mt-8" aria-label="Paginación">
+        <div class="join">
+            {% if page > 1 %}
+            <a href="{{ page_href(page - 1) }}" class="join-item btn btn-sm max-sm:min-h-11 max-sm:min-w-11" aria-label="Página anterior" @click.prevent="go({{ page - 1 }})">
+                <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 19l-7-7 7-7" />
+                </svg>
+            </a>
+            {% endif %}
+
+            {% for p in range(1, total_pages + 1) %}
+                {% if p == page %}
+                <span class="join-item btn btn-sm btn-primary max-sm:min-h-11 max-sm:min-w-11" aria-current="page">{{ p }}</span>
+                {% elif p <= 3 or p >= total_pages - 2 or (p >= page - 1 and p <= page + 1) %}
+                <a href="{{ page_href(p) }}" class="join-item btn btn-sm max-sm:min-h-11 max-sm:min-w-11" aria-label="Página {{ p }}" @click.prevent="go({{ p }})">{{ p }}</a>
+                {% elif p == 4 or p == total_pages - 3 %}
+                <span class="join-item btn btn-sm btn-disabled max-sm:min-h-11" aria-hidden="true">…</span>
+                {% endif %}
+            {% endfor %}
+
+            {% if page < total_pages %}
+            <a href="{{ page_href(page + 1) }}" class="join-item btn btn-sm max-sm:min-h-11 max-sm:min-w-11" aria-label="Página siguiente" @click.prevent="go({{ page + 1 }})">
+                <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7" />
+                </svg>
+            </a>
+            {% endif %}
+        </div>
+    </nav>
+    {% endif %}
+
+    {% elif filtering %}
+    {# ─── NO MATCHES ─── #}
+    <div class="flex flex-col items-center py-16 px-4 text-center">
+        <h2 class="text-xl font-semibold mb-2">Ninguna conversación coincide con estos filtros</h2>
+        <button type="button" class="btn btn-sm mt-2" @click="bot = ''; tag = ''; q = ''; go(1)">Quitar filtros</button>
     </div>
 
     {% else %}
     {# ─── EMPTY STATE ─── #}
-    <div class="flex flex-col items-center justify-center py-16 px-4">
+    <div class="flex flex-col items-center justify-center py-16 px-4 text-center">
         <div class="bg-base-200 rounded-full p-8 mb-6">
-            <svg xmlns="http://www.w3.org/2000/svg" class="h-16 w-16 text-base-content/20" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+            <svg xmlns="http://www.w3.org/2000/svg" class="h-16 w-16 text-base-content/40" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
                 <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.418-4.03 8-9 8a9.863 9.863 0 01-4.255-.949L3 20l1.395-3.72C3.512 15.042 3 13.574 3 12c0-4.418 4.03-8 9-8s9 3.582 9 8z" />
             </svg>
         </div>
-        <h3 class="text-xl font-semibold text-base-content/70 mb-2">Sin conversaciones</h3>
-        <p class="text-base-content/40 text-center max-w-md">{{ empty_message }}</p>
+        <h2 class="text-xl font-semibold mb-2">Sin conversaciones</h2>
+        <p class="text-base-content/70 max-w-md text-pretty">{{ empty_message }}{% if not show_user %} Cuando converses con un bot, la conversación aparecerá aquí.{% endif %}</p>
+        {% if not show_user %}
+        <a href="{{ url_for('main') }}" class="btn btn-primary btn-sm mt-6">Ver bots disponibles</a>
+        {% endif %}
     </div>
     {% endif %}
 </div>

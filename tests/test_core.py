@@ -347,7 +347,7 @@ def test_broken_script_line_fails_at_load(tmp_path, line):
     (tmp_path / "main.yaml").write_text(
         yaml.safe_dump({"script": ["say ok"], "strategies": {"s": [line]}})
     )
-    with pytest.raises(ValueError, match="strategies.s line 1"):
+    with pytest.raises(ValueError, match="strategies.s, línea 1"):
         Conversation(str(tmp_path), user_id=1)
 
 
@@ -493,3 +493,93 @@ def test_logout_drops_expired_blacklist_rows():
             assert left == 0
 
     asyncio.run(run())
+
+
+def test_conversation_summaries_tell_rows_apart():
+    import asyncio
+
+    from chatvoice.api.v1.conversations import _attach_summaries
+    from chatvoice.core.db.database import local_session
+    from chatvoice.core.db.database_sync import get_db_ctx
+    from chatvoice.models import ConversationLog, ConversationTurn, User
+
+    with get_db_ctx() as db:
+        user = User(
+            name="Leo",
+            username="leo_sum",
+            email="leo_sum@x.org",
+            hashed_password="x",
+            profile_image_url=None,
+            institution=None,
+            description=None,
+        )
+        db.add(user)
+        db.flush()
+        log = ConversationLog(user_id=user.id, script_name="bot", session_id="s")
+        db.add(log)
+        db.flush()
+        for seq, (role, text) in enumerate(
+            [("assistant", "Hola"), ("user", "Soy Leo"), ("user", "adiós")]
+        ):
+            db.add(
+                ConversationTurn(
+                    conversation_log_id=log.id, role=role, text=text, sequence=seq
+                )
+            )
+        db.flush()
+        row = {"id": log.id, "project_id": None, "started_at": log.started_at}
+
+    async def run():
+        async with local_session() as db:
+            await _attach_summaries(db, [row])
+
+    asyncio.run(run())
+    assert row["turn_count"] == 3
+    assert row["first_message"] == "Soy Leo"  # first participant turn, not the greeting
+    assert row["project"] is None
+    assert row["duration_minutes"] == 0
+
+
+def test_duration_and_day_labels():
+    from datetime import date
+
+    from chatvoice.api.v1.conversations import _day_label, _duration_label
+
+    assert [_duration_label(m) for m in (None, 0, 7, 60, 125, 2189)] == [
+        None,
+        "<1 min",
+        "7 min",
+        "1 h",
+        "2 h 5 min",
+        "2 días",
+    ]
+    today = date(2026, 12, 5)
+    assert _day_label(today, today) == "Hoy"
+    assert _day_label(date(2026, 12, 4), today) == "Ayer"
+    assert _day_label(date(2026, 9, 21), today) == "21/09/2026"
+
+
+def test_file_list_puts_main_yaml_first_then_bot_folders(tmp_path):
+    from chatvoice.utils.project import list_project_files
+
+    root = tmp_path / "u" / "p"
+    for rel in (
+        "zeta.yaml",
+        "main.yaml",
+        "templates/front/a.html",
+        "content/x.md",
+        "resources/m.yaml",
+        "extra/n.txt",
+    ):
+        (root / rel).parent.mkdir(parents=True, exist_ok=True)
+        (root / rel).write_text("")
+    files = list_project_files("u", "p", tmp_path)
+    assert [f["rel_path"] for f in files] == [
+        "main.yaml",
+        "zeta.yaml",
+        "resources/m.yaml",
+        "content/x.md",
+        "templates/front/a.html",
+        "extra/n.txt",
+    ]
+    assert files[0]["dir"] == ""

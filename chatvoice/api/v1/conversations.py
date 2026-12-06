@@ -5,9 +5,10 @@ import regex
 import statistics
 import time
 from contextvars import ContextVar
-from datetime import datetime
+from datetime import UTC, datetime, timedelta, tzinfo
 from typing import Annotated, Literal
 from uuid import UUID, uuid4
+from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Request, Response
 from fastapi.responses import HTMLResponse
@@ -28,7 +29,7 @@ from ...models.conversation import (
     ConversationLog,
     ConversationTurn,
 )
-from ...models.project import ProjectMember
+from ...models.project import Project, ProjectMember
 from ...models.user import User
 from ...schemas.conversation import (
     ConversationDocumentCreateInternal,
@@ -98,6 +99,146 @@ async def _attach_documents(db: AsyncSession, conversations: list[dict]) -> None
         )
 
 
+def _naive(value: datetime | None) -> datetime | None:
+    # SQLite hands back naive datetimes for some columns and aware ones for others.
+    return value.replace(tzinfo=None) if value else None
+
+
+def _viewer_tz(request: Request) -> tzinfo:
+    """The browser's timezone (X-Timezone, set in base.html), UTC if absent or bogus."""
+    try:
+        return ZoneInfo(request.headers.get("x-timezone") or "UTC")
+    except Exception:
+        return UTC
+
+
+def _duration_label(minutes: int | None) -> str | None:
+    if minutes is None:
+        return None
+    if minutes < 1:
+        return "<1 min"
+    if minutes < 60:
+        return f"{minutes} min"
+    if minutes < 24 * 60:
+        hours, rest = divmod(minutes, 60)
+        return f"{hours} h {rest} min" if rest else f"{hours} h"
+    days = round(minutes / (24 * 60))
+    return f"{days} día" if days == 1 else f"{days} días"
+
+
+def _day_label(day, today) -> str:
+    if day == today:
+        return "Hoy"
+    if day == today - timedelta(days=1):
+        return "Ayer"
+    return day.strftime("%d/%m/%Y")
+
+
+async def _attach_summaries(
+    db: AsyncSession, conversations: list[dict], tz: tzinfo = UTC
+) -> None:
+    """
+    Attaches what tells conversations apart, in place: `turn_count`,
+    `duration_label`, `first_message` (first participant turn) and `project`
+    (name, uuid, chat link parts), so rows of the same bot aren't identical.
+    Dates (`local_started`, `day`, `day_label`) are in the viewer's `tz`.
+    """
+    today = datetime.now(tz).date()
+    ids = [c["id"] for c in conversations]
+    stats: dict[int, tuple[int, datetime]] = {}
+    first_messages: dict[int, str] = {}
+    projects: dict[int, dict] = {}
+    if ids:
+        result = await db.execute(
+            select(
+                ConversationTurn.conversation_log_id,
+                func.count(),
+                func.max(ConversationTurn.created_at),
+            )
+            .where(ConversationTurn.conversation_log_id.in_(ids))
+            .group_by(ConversationTurn.conversation_log_id)
+        )
+        stats = {log_id: (count, last) for log_id, count, last in result.all()}
+
+        first_seq = (
+            select(
+                ConversationTurn.conversation_log_id.label("log_id"),
+                func.min(ConversationTurn.sequence).label("seq"),
+            )
+            .where(
+                ConversationTurn.conversation_log_id.in_(ids),
+                ConversationTurn.role == "user",
+            )
+            .group_by(ConversationTurn.conversation_log_id)
+            .subquery()
+        )
+        result = await db.execute(
+            select(ConversationTurn.conversation_log_id, ConversationTurn.text).join(
+                first_seq,
+                and_(
+                    ConversationTurn.conversation_log_id == first_seq.c.log_id,
+                    ConversationTurn.sequence == first_seq.c.seq,
+                ),
+            )
+        )
+        first_messages = dict(result.all())
+
+        project_ids = {c["project_id"] for c in conversations if c.get("project_id")}
+        if project_ids:
+            result = await db.execute(
+                select(
+                    Project.id,
+                    Project.name,
+                    Project.project_name,
+                    Project.uuid,
+                    User.username,
+                )
+                .join(User, User.id == Project.owner_id)
+                .where(Project.id.in_(project_ids))
+            )
+            projects = {
+                pid: {
+                    "name": name,
+                    "project_name": project_name,
+                    "uuid": uuid,
+                    "owner_username": owner,
+                }
+                for pid, name, project_name, uuid, owner in result.all()
+            }
+
+    for conversation in conversations:
+        count, last = stats.get(conversation["id"], (0, None))
+        started = _naive(conversation["started_at"])
+        end = _naive(conversation.get("ended_at")) or _naive(last)
+        # stored as UTC (naive in SQLite)
+        local = started.replace(tzinfo=UTC).astimezone(tz) if started else None
+        conversation["local_started"] = local
+        conversation["day"] = local.date() if local else None
+        conversation["day_label"] = _day_label(local.date(), today) if local else ""
+        conversation["turn_count"] = count
+        conversation["duration_minutes"] = (
+            max(0, round((end - started).total_seconds() / 60))
+            if end and started
+            else None
+        )
+        conversation["duration_label"] = _duration_label(
+            conversation["duration_minutes"]
+        )
+        conversation["first_message"] = first_messages.get(conversation["id"])
+        conversation["project"] = projects.get(conversation.get("project_id"))
+
+
+async def _known_tags(db: AsyncSession, *where) -> list[str]:
+    """Every whole-conversation tag already used in a scope, for autocomplete."""
+    result = await db.execute(select(ConversationLog.tags).where(*where))
+    return sorted({t for tags in result.scalars().all() for t in (tags or [])})
+
+
+def _can_annotate(current_user: dict) -> bool:
+    # Tags and documents are research tools; participants only get their history.
+    return current_user["role"] in ("editor", "admin", "observer")
+
+
 @router.post("/mine", response_class=HTMLResponse)
 async def list_my_conversations_htmx(
     request: Request,
@@ -106,24 +247,80 @@ async def list_my_conversations_htmx(
     current_user: dict = Depends(get_current_user),
     page: int = Form(1, ge=1),
     items_per_page: int = Form(12, ge=1, le=50),
+    bot: str = Form(""),
+    tag: str = Form(""),
+    q: str = Form("", max_length=200),
 ):
     """HTMX endpoint: lists the current user's own conversations, across all projects."""
-    result = await crud_conversation_logs.get_multi(
-        db,
-        user_id=current_user["id"],
-        offset=(page - 1) * items_per_page,
-        limit=items_per_page,
-        sort_columns=["started_at"],
-        sort_orders=["desc"],
+    # One light pass over the user's logs gives the filter options and the tag matches.
+    all_logs = (
+        await db.execute(
+            select(
+                ConversationLog.id,
+                ConversationLog.script_name,
+                ConversationLog.tags,
+                Project.name,
+            )
+            .outerjoin(Project, Project.id == ConversationLog.project_id)
+            .where(ConversationLog.user_id == current_user["id"])
+        )
+    ).all()
+    # (script_name to filter by, label the rows also show)
+    bots = sorted(
+        {(name, label or name) for _, name, _, label in all_logs if name},
+        key=lambda b: b[1].lower(),
     )
+    tags = sorted({t for _, _, log_tags, _ in all_logs for t in (log_tags or [])})
+
+    filters: dict = {"user_id": current_user["id"]}
+    if bot:
+        filters["script_name"] = bot
+    matching: set[int] | None = None  # None = no id restriction
+    if tag:
+        matching = {i for i, _, log_tags, _ in all_logs if tag in (log_tags or [])}
+    q = q.strip()
+    if q:
+        result = await db.execute(
+            select(ConversationTurn.conversation_log_id)
+            .join(
+                ConversationLog,
+                ConversationLog.id == ConversationTurn.conversation_log_id,
+            )
+            .where(
+                ConversationLog.user_id == current_user["id"],
+                ConversationTurn.text.icontains(q, autoescape=True),
+            )
+            .distinct()
+        )
+        found = set(result.scalars().all())
+        matching = found if matching is None else matching & found
+    if matching is not None:
+        filters["id__in"] = list(matching)
+
+    async def fetch(page: int) -> dict:
+        return await crud_conversation_logs.get_multi(
+            db,
+            offset=(page - 1) * items_per_page,
+            limit=items_per_page,
+            sort_columns=["started_at"],
+            sort_orders=["desc"],
+            **filters,
+        )
+
+    result = await fetch(page)
+    total_count = result.get("total_count", 0)
+    total_pages = math.ceil(total_count / items_per_page) if total_count > 0 else 1
+    if page > total_pages:
+        # e.g. the last row of the last page was just deleted
+        page = total_pages
+        result = await fetch(page)
 
     conversations = result.get("data", [])
     for conversation in conversations:
         # Every row here already belongs to current_user (filtered above).
         conversation["can_delete"] = True
     await _attach_documents(db, conversations)
-    total_count = result.get("total_count", 0)
-    total_pages = math.ceil(total_count / items_per_page) if total_count > 0 else 1
+    await _attach_summaries(db, conversations, _viewer_tz(request))
 
     return ctx.templates_api.TemplateResponse(
         request=request,
@@ -135,11 +332,14 @@ async def list_my_conversations_htmx(
             "total_pages": total_pages,
             "page": page,
             "items_per_page": items_per_page,
+            "known_tags": tags,
             "list_endpoint": "list_my_conversations_htmx",
             "list_endpoint_kwargs": {},
-            "page_title": "Mis conversaciones",
+            "page_title": "Mis chats",
             "empty_message": "Aún no tienes conversaciones.",
             "show_user": False,
+            "can_annotate": _can_annotate(current_user),
+            "filters": {"bot": bot, "tag": tag, "q": q, "bots": bots, "tags": tags},
         },
     )
 
@@ -185,17 +385,25 @@ async def list_project_conversations_htmx(
 
     await _check_project_access(db, project, current_user)
 
-    result = await crud_conversation_logs.get_multi_joined(
-        db,
-        project_id=project["id"],
-        offset=(page - 1) * items_per_page,
-        limit=items_per_page,
-        sort_columns=["started_at"],
-        sort_orders=["desc"],
-        join_model=User,
-        join_prefix="user_",
-        join_schema_to_select=UserBrief,
-    )
+    async def fetch(page: int) -> dict:
+        return await crud_conversation_logs.get_multi_joined(
+            db,
+            project_id=project["id"],
+            offset=(page - 1) * items_per_page,
+            limit=items_per_page,
+            sort_columns=["started_at"],
+            sort_orders=["desc"],
+            join_model=User,
+            join_prefix="user_",
+            join_schema_to_select=UserBrief,
+        )
+
+    result = await fetch(page)
+    total_count = result.get("total_count", 0)
+    total_pages = math.ceil(total_count / items_per_page) if total_count > 0 else 1
+    if page > total_pages:
+        page = total_pages
+        result = await fetch(page)
 
     conversations = result.get("data", [])
     is_project_owner = project["owner_id"] == current_user["id"]
@@ -206,8 +414,8 @@ async def list_project_conversations_htmx(
             is_project_owner or conversation.get("user_id") == current_user["id"]
         )
     await _attach_documents(db, conversations)
-    total_count = result.get("total_count", 0)
-    total_pages = math.ceil(total_count / items_per_page) if total_count > 0 else 1
+    await _attach_summaries(db, conversations, _viewer_tz(request))
+    known_tags = await _known_tags(db, ConversationLog.project_id == project["id"])
 
     return ctx.templates_api.TemplateResponse(
         request=request,
@@ -224,39 +432,67 @@ async def list_project_conversations_htmx(
             "page_title": f"Conversaciones de {project['name']}",
             "empty_message": "Aún no hay conversaciones en este proyecto.",
             "show_user": True,
+            # get_current_project_viewer already limits this list to research roles
+            "can_annotate": True,
+            "known_tags": known_tags,
         },
     )
 
 
+# One default for every stats view and export, so their numbers agree.
+DEFAULT_MIN_TURNS = 10
+# A conversation closed this long after its last turn was probably left open
+# (an abandoned tab): its duration is flagged rather than trusted.
+IDLE_TAIL_SECONDS = 30 * 60
+
+
+def _idle_tail(ended_at: datetime | None, last_turn_at: datetime | None) -> bool:
+    return bool(
+        ended_at
+        and last_turn_at
+        and (ended_at - last_turn_at).total_seconds() > IDLE_TAIL_SECONDS
+    )
+
+
 def _min_max_avg(values: list[float]) -> dict:
-    """Min, max, mean and sample standard deviation (None with fewer than 2 values)."""
+    """n, min, max, mean, median, quartiles and sample standard deviation
+    (std and quartiles are None with fewer than 2 values)."""
     if not values:
-        return {"min": None, "max": None, "avg": None, "std": None}
+        return {
+            "n": 0,
+            "min": None,
+            "max": None,
+            "avg": None,
+            "std": None,
+            "median": None,
+            "q1": None,
+            "q3": None,
+        }
+    q1 = q3 = None
+    if len(values) > 1:
+        # "inclusive" stays within min..max; the default extrapolates past
+        # them with few values (negative quartiles for n=2)
+        q1, _, q3 = statistics.quantiles(values, n=4, method="inclusive")
     return {
+        "n": len(values),
         "min": min(values),
         "max": max(values),
         "avg": sum(values) / len(values),
         "std": statistics.stdev(values) if len(values) > 1 else None,
+        "median": statistics.median(values),
+        "q1": q1,
+        "q3": q3,
     }
 
 
 def _text_stats(texts: list[str]) -> dict:
     """Total/unique text count plus min/max/std word count, for one turn role."""
     if not texts:
-        return {
-            "total": 0,
-            "unique": 0,
-            "words_min": None,
-            "words_max": None,
-            "words_std": None,
-        }
-    word_counts = [len(t.split()) for t in texts]
+        return {"total": 0, "unique": 0, "words": _min_max_avg([])}
     return {
         "total": len(texts),
         "unique": len(set(texts)),
-        "words_min": min(word_counts),
-        "words_max": max(word_counts),
-        "words_std": statistics.stdev(word_counts) if len(word_counts) > 1 else None,
+        "words": _min_max_avg([float(len(t.split())) for t in texts]),
     }
 
 
@@ -268,8 +504,8 @@ async def project_conversation_stats_htmx(
     ctx: RuntimeContext = Depends(get_default_context),
     current_user: dict = Depends(get_current_project_viewer),
     username_regex: str = Form(""),
-    min_turns: int = Form(10, ge=0),
-    searched: bool = Form(False),
+    min_turns: int = Form(DEFAULT_MIN_TURNS, ge=0),
+    show_turns: str = Form(""),
 ):
     """
     HTMX endpoint: aggregate stats + full turn listing for a project's
@@ -277,8 +513,8 @@ async def project_conversation_stats_htmx(
     and a minimum turn count. Gated the same way as the project's conversation
     list (editor/admin/observer AND project ownership/membership).
 
-    Nothing is computed until `searched` is set (the filter form only sends it
-    once rendered) -- a project can have far too many turns to dump by default.
+    The turn-by-turn table is only rendered when `show_turns` is set: a project
+    can have far too many turns to dump by default.
     """
     project = await crud_projects.get(db, uuid=project_uuid, is_deleted=False)
     if not project:
@@ -291,7 +527,7 @@ async def project_conversation_stats_htmx(
     stats = None
     rows: list[dict] = []
 
-    if regex_error is None and searched:
+    if regex_error is None:
         result = await db.execute(
             select(ConversationLog, User.username, User.name)
             .join(User, User.id == ConversationLog.user_id)
@@ -323,11 +559,16 @@ async def project_conversation_stats_htmx(
         system_response_seconds: list[float] = []
         conversations_by_user: dict[str, int] = {}
         role_texts: dict[str, list[str]] = {"user": [], "assistant": []}
+        below_min_turns = 0
+        idle_endings = 0
 
         for log, username, name in matched:
             turns = turns_by_log.get(log.id, [])
             if len(turns) < min_turns:
+                below_min_turns += 1
                 continue
+            if turns and _idle_tail(log.ended_at, turns[-1].created_at):
+                idle_endings += 1
 
             turn_counts.append(len(turns))
             conversations_by_user[username] = conversations_by_user.get(username, 0) + 1
@@ -375,6 +616,8 @@ async def project_conversation_stats_htmx(
 
         stats = {
             "num_conversations": len(turn_counts),
+            "below_min_turns": below_min_turns,
+            "idle_endings": idle_endings,
             "total_turns": sum(turn_counts),
             "turns": _min_max_avg([float(c) for c in turn_counts]),
             "duration_seconds": _min_max_avg(durations),
@@ -398,9 +641,12 @@ async def project_conversation_stats_htmx(
             "username_regex": username_regex,
             "min_turns": min_turns,
             "regex_error": regex_error,
-            "searched": searched,
             "stats": stats,
             "rows": rows,
+            "show_turns": bool(show_turns),
+            "histogram_views": HISTOGRAM_VIEWS,
+            "default_min_turns": DEFAULT_MIN_TURNS,
+            "idle_tail_minutes": IDLE_TAIL_SECONDS // 60,
         },
     )
 
@@ -423,7 +669,30 @@ def _compile_regex(
     try:
         return regex.compile(pattern, flags), None
     except regex.error as e:
-        return None, str(e)
+        return None, _regex_error_es(e, pattern)
+
+
+# The regex engine's messages, in the interface's language
+REGEX_ERRORS_ES = {
+    "missing )": "falta cerrar un paréntesis «)»",
+    "unbalanced parenthesis": "sobra un paréntesis «)»",
+    "unterminated character set": "falta cerrar un corchete «]»",
+    "nothing to repeat": "«*», «+» o «?» no tiene nada que repetir",
+    "multiple repeat": "hay dos repeticiones seguidas (p. ej. «**»)",
+    "bad escape": "la barra «\\» no va seguida de un carácter válido",
+    "min repeat greater than max repeat": "en «{m,n}» el mínimo es mayor que el máximo",
+}
+
+
+def _regex_error_es(error: regex.error, pattern: str) -> str:
+    msg = getattr(error, "msg", None) or str(error)
+    text = next((es for en, es in REGEX_ERRORS_ES.items() if msg.startswith(en)), msg)
+    pos = getattr(error, "pos", None)
+    if pos is None:
+        return text
+    return (
+        f"{text} (al final)" if pos >= len(pattern) else f"{text} (posición {pos + 1})"
+    )
 
 
 def _search(pattern: regex.Pattern, text: str):
@@ -446,12 +715,14 @@ def _search(pattern: regex.Pattern, text: str):
 
 async def _project_conversation_metrics(
     db: AsyncSession, project_id: int, pattern: regex.Pattern | None, min_turns: int
-) -> list[dict]:
+) -> tuple[list[dict], int]:
     """
     Per-conversation turn count and duration for a project, filtered like the
     stats view: username regex and minimum turn count. Duration runs from
     `started_at` to `ended_at` (or the last turn), and is None for
     conversations without turns or with inconsistent timestamps.
+
+    Also returns how many username matches the minimum turn count left out.
     """
     result = await db.execute(
         select(
@@ -473,18 +744,27 @@ async def _project_conversation_metrics(
     )
 
     metrics = []
+    below_min_turns = 0
     for username, log_id, started_at, ended_at, turns, last_turn_at in result.all():
-        if turns < min_turns or (
-            pattern is not None and not _search(pattern, username)
-        ):
+        if pattern is not None and not _search(pattern, username):
+            continue
+        if turns < min_turns:
+            below_min_turns += 1
             continue
         duration = None
         if turns:
             seconds = ((ended_at or last_turn_at) - started_at).total_seconds()
             if seconds >= 0:
                 duration = seconds
-        metrics.append({"log_id": log_id, "turns": turns, "duration_seconds": duration})
-    return metrics
+        metrics.append(
+            {
+                "log_id": log_id,
+                "turns": turns,
+                "duration_seconds": duration,
+                "idle_tail": _idle_tail(ended_at, last_turn_at),
+            }
+        )
+    return metrics, below_min_turns
 
 
 async def _response_seconds(
@@ -544,7 +824,12 @@ def _fmt_bin_edge(value: float) -> str:
     return f"{value:g}"
 
 
-def _histogram_series(series: list[dict], integer: bool, max_bins: int = 30) -> dict:
+def _histogram_series(
+    series: list[dict],
+    integer: bool,
+    max_bins: int = 30,
+    overflow_at: float | None = None,
+) -> dict:
     """
     Buckets one or more series (`{"name", "values", "mean"}`) into the same
     at most `max_bins` equal-width bins. Returns shared `labels`, plus
@@ -553,12 +838,23 @@ def _histogram_series(series: list[dict], integer: bool, max_bins: int = 30) -> 
 
     Integer bins cover whole values (label "3" or "9–17"); continuous bins are
     half-open intervals [a, b) labelled "a–b".
+
+    With `overflow_at`, values above it are counted in one last bin labelled
+    "> edge", so a few outliers don't squash every other bar into one.
     """
     all_values = [v for item in series for v in item["values"]]
     if not all_values:
-        return {"labels": [], "bin_width": 1, "first_center": 0, "series": []}
+        return {
+            "labels": [],
+            "bin_width": 1,
+            "first_center": 0,
+            "series": [],
+            "overflow": 0,
+            "overflow_edge": None,
+        }
 
-    lo, hi = min(all_values), max(all_values)
+    in_range = [v for v in all_values if overflow_at is None or v <= overflow_at]
+    lo, hi = min(in_range), max(in_range)
     if integer:
         width: float = max(1, math.ceil((hi - lo + 1) / max_bins))
         low = lo
@@ -566,12 +862,16 @@ def _histogram_series(series: list[dict], integer: bool, max_bins: int = 30) -> 
         width = _nice_bin_width(hi - lo, max_bins)
         low = math.floor(lo / width) * width
     num_bins = int((hi - low) // width) + 1
+    overflow = len(all_values) - len(in_range)
 
     binned = []
     for item in series:
-        counts = [0] * num_bins
+        counts = [0] * (num_bins + (1 if overflow else 0))
         for v in item["values"]:
-            counts[min(int((v - low) // width), num_bins - 1)] += 1
+            if overflow and v > overflow_at:
+                counts[-1] += 1
+            else:
+                counts[min(int((v - low) // width), num_bins - 1)] += 1
         binned.append({"name": item["name"], "counts": counts, "mean": item["mean"]})
 
     labels = []
@@ -584,9 +884,13 @@ def _histogram_series(series: list[dict], integer: bool, max_bins: int = 30) -> 
             )
         else:
             labels.append(f"{_fmt_bin_edge(start)}–{_fmt_bin_edge(start + width)}")
+    if overflow:
+        labels.append(f"> {_fmt_bin_edge(low + num_bins * width)}")
 
     return {
         "labels": labels,
+        "overflow": overflow,
+        "overflow_edge": low + num_bins * width if overflow else None,
         "bin_width": width,
         # Value at the center of the first bin (integer bins span whole values)
         "first_center": low + ((width - 1) / 2 if integer else width / 2),
@@ -602,23 +906,32 @@ def _histogram(values: list[float], mean: float | None, integer: bool) -> dict:
 
 
 def _fmt_seconds(value: float | None) -> str:
-    """Python twin of the stats template's `fmt_seconds` macro."""
+    """Python twin of the stats templates' `fmt_seconds` macro."""
     if value is None:
         return "—"
     total = round(value, 1)
     if total >= 3600:
-        return f"{int(total // 3600)}h {int((total % 3600) // 60)}m"
+        hours, minutes = int(total // 3600), int((total % 3600) // 60)
+        return f"{hours}h {minutes}m" if minutes else f"{hours}h"
     if total >= 60:
-        return f"{int(total // 60)}m {round(total % 60)}s"
-    return f"{total}s"
+        minutes, secs = divmod(round(total), 60)
+        return f"{minutes}m {secs}s" if secs else f"{minutes}m"
+    return f"{_fmt_num(total)}s"
 
 
 def _fmt_num(value: float | None) -> str:
-    return "—" if value is None else f"{round(value, 1)}"
+    """One decimal, without a trailing ".0" (counts read "2", not "2.0")."""
+    if value is None:
+        return "—"
+    return f"{round(value, 1):g}" if abs(value) < 1e6 else str(round(value))
 
 
 def _fmt_int(value: float | None) -> str:
     return "—" if value is None else str(int(value))
+
+
+def _num_desc(agg: dict) -> str:
+    return f"media {_fmt_num(agg['avg'])} · mín {_fmt_int(agg['min'])} · máx {_fmt_int(agg['max'])} · desv. est. {_fmt_num(agg['std'])}"
 
 
 def _duration_unit(max_seconds: float) -> tuple[str, str, float]:
@@ -661,21 +974,21 @@ HISTOGRAM_VIEWS = {
         "role": "assistant",
     },
     "user_text": {
-        "title": "Textos de usuario",
+        "title": "Palabras por turno (usuario)",
         "x_label": "Palabras por turno del usuario",
         "file_base": "palabras_por_turno_usuario",
         "count_noun": "textos",
         "role": "user",
     },
     "system_text": {
-        "title": "Textos de sistema",
+        "title": "Palabras por turno (sistema)",
         "x_label": "Palabras por turno del sistema",
         "file_base": "palabras_por_turno_sistema",
         "count_noun": "textos",
         "role": "assistant",
     },
     "text_compare": {
-        "title": "Textos de usuario y sistema",
+        "title": "Palabras por turno: usuario y sistema",
         "x_label": "Palabras por turno",
         "file_base": "palabras_por_turno_usuario_y_sistema",
         "count_noun": "textos",
@@ -693,14 +1006,30 @@ HistogramMetric = Literal[
 ]
 
 
+def _outlier_cutoff(values: list[float]) -> float | None:
+    """95th percentile when the maximum is far beyond it (a session left open
+    for hours), else None: those few values go to an overflow bin."""
+    if len(values) < 10:
+        return None
+    p95 = statistics.quantiles(values, n=20, method="inclusive")[-1]
+    return p95 if p95 > 0 and max(values) > 2 * p95 else None
+
+
 def _seconds_histogram(seconds: list[float]) -> tuple[dict, str]:
     """Histogram of durations in a readable unit; returns it with the unit label."""
     agg = _min_max_avg(seconds)
-    _, unit_label, divisor = _duration_unit(agg["max"] or 0)
-    histogram = _histogram(
-        [s / divisor for s in seconds],
-        agg["avg"] / divisor if agg["avg"] is not None else None,
+    cutoff = _outlier_cutoff(seconds)
+    _, unit_label, divisor = _duration_unit(cutoff or agg["max"] or 0)
+    histogram = _histogram_series(
+        [
+            {
+                "name": None,
+                "values": [s / divisor for s in seconds],
+                "mean": agg["avg"] / divisor if agg["avg"] is not None else None,
+            }
+        ],
         integer=False,
+        overflow_at=cutoff / divisor if cutoff else None,
     )
     return histogram, unit_label
 
@@ -708,9 +1037,9 @@ def _seconds_histogram(seconds: list[float]) -> tuple[dict, str]:
 def _seconds_card(title: str, seconds: list[float]) -> dict:
     agg = _min_max_avg(seconds)
     return {
-        "title": title,
-        "value": _fmt_seconds(agg["avg"]),
-        "desc": f"min {_fmt_seconds(agg['min'])} · max {_fmt_seconds(agg['max'])} · σ {_fmt_seconds(agg['std'])}",
+        "title": f"{title} (mediana)",
+        "value": _fmt_seconds(agg["median"]),
+        "desc": f"media {_fmt_seconds(agg['avg'])} · mín {_fmt_seconds(agg['min'])} · máx {_fmt_seconds(agg['max'])} · desv. est. {_fmt_seconds(agg['std'])}",
     }
 
 
@@ -723,7 +1052,7 @@ async def project_conversation_histogram_htmx(
     ctx: RuntimeContext = Depends(get_default_context),
     current_user: dict = Depends(get_current_project_viewer),
     username_regex: str = Form(""),
-    min_turns: int = Form(1, ge=0),
+    min_turns: int = Form(DEFAULT_MIN_TURNS, ge=0),
 ):
     """
     HTMX endpoint: histogram of one metric over a project's conversations --
@@ -741,14 +1070,26 @@ async def project_conversation_histogram_htmx(
     username_regex = username_regex.strip()
     pattern, regex_error = _compile_regex(username_regex)
 
-    view = {**HISTOGRAM_VIEWS[metric], "metric": metric}
+    view = {
+        **HISTOGRAM_VIEWS[metric],
+        "metric": metric,
+        # Unit named in the legend's mean; time metrics replace it below
+        "unit": "turnos" if metric == "turns" else "palabras",
+    }
     histogram = None
     cards: list[dict] = []
     if regex_error is None:
-        metrics = await _project_conversation_metrics(
+        metrics, below_min_turns = await _project_conversation_metrics(
             db, project["id"], pattern, min_turns
         )
-        cards.append({"title": "Conversaciones", "value": str(len(metrics))})
+        cards.append(
+            {
+                "title": "Conversaciones",
+                "value": str(len(metrics)),
+                "total": len(metrics) + below_min_turns,
+                "below_min_turns": below_min_turns,
+            }
+        )
 
         if metric == "turns":
             turns = [float(m["turns"]) for m in metrics]
@@ -757,9 +1098,9 @@ async def project_conversation_histogram_htmx(
             cards += [
                 {"title": "Turnos totales", "value": str(int(sum(turns)))},
                 {
-                    "title": "Turnos por conversación",
-                    "value": _fmt_num(agg["avg"]),
-                    "desc": f"min {_fmt_int(agg['min'])} · max {_fmt_int(agg['max'])} · σ {_fmt_num(agg['std'])}",
+                    "title": "Turnos por conversación (mediana)",
+                    "value": _fmt_num(agg["median"]),
+                    "desc": _num_desc(agg),
                 },
             ]
         elif metric in ("user_text", "system_text"):
@@ -775,9 +1116,9 @@ async def project_conversation_histogram_htmx(
                     "desc": f"{len(set(texts))} únicos",
                 },
                 {
-                    "title": "Palabras por turno",
-                    "value": _fmt_num(agg["avg"]),
-                    "desc": f"min {_fmt_int(agg['min'])} · max {_fmt_int(agg['max'])} · σ {_fmt_num(agg['std'])}",
+                    "title": "Palabras por turno (mediana)",
+                    "value": _fmt_num(agg["median"]),
+                    "desc": _num_desc(agg),
                 },
             ]
         elif metric == "text_compare":
@@ -790,9 +1131,9 @@ async def project_conversation_histogram_htmx(
                 series.append({"name": name, "values": words, "mean": agg["avg"]})
                 cards.append(
                     {
-                        "title": f"Palabras por turno ({name.lower()})",
-                        "value": _fmt_num(agg["avg"]),
-                        "desc": f"{len(texts)} textos · min {_fmt_int(agg['min'])} · max {_fmt_int(agg['max'])} · σ {_fmt_num(agg['std'])}",
+                        "title": f"Palabras por turno, {name.lower()} (mediana)",
+                        "value": _fmt_num(agg["median"]),
+                        "desc": f"{len(texts)} textos · {_num_desc(agg)}",
                     }
                 )
             histogram = _histogram_series(series, integer=True)
@@ -803,18 +1144,30 @@ async def project_conversation_histogram_htmx(
                     for m in metrics
                     if m["duration_seconds"] is not None
                 ]
-                count_title = "Con duración válida"
+                # Same count as the first card unless some lack a duration
+                notes = []
+                if len(seconds) != len(metrics):
+                    notes.append(f"{len(seconds)} con duración")
+                idle = sum(1 for m in metrics if m["idle_tail"])
+                if idle:
+                    notes.append(
+                        f"{idle} con más de {IDLE_TAIL_SECONDS // 60} min sin actividad al final"
+                    )
+                if notes:
+                    cards[0]["desc"] = " · ".join(notes)
             else:
                 seconds = await _response_seconds(
                     db, [m["log_id"] for m in metrics], view["role"]
                 )
-                count_title = "Turnos medidos"
+                cards.append(
+                    {"title": "Respuestas medidas", "value": str(len(seconds))}
+                )
             histogram, unit_label = _seconds_histogram(seconds)
             view["x_label"] = f"{view['x_label']} ({unit_label})"
-            cards += [
-                {"title": count_title, "value": str(len(seconds))},
-                _seconds_card(view["title"], seconds),
-            ]
+            view["unit"] = _duration_unit(
+                _outlier_cutoff(seconds) or max(seconds, default=0)
+            )[0]
+            cards.append(_seconds_card(view["title"], seconds))
 
     return ctx.templates_api.TemplateResponse(
         request=request,
@@ -828,6 +1181,20 @@ async def project_conversation_histogram_htmx(
             "regex_error": regex_error,
             "histogram": histogram,
             "cards": cards,
+            "histogram_views": HISTOGRAM_VIEWS,
+            "default_min_turns": DEFAULT_MIN_TURNS,
+            # Names the study and filters, so exports from several projects don't collide
+            "file_base": "_".join(
+                part
+                for part in (
+                    project["project_name"],
+                    view["file_base"],
+                    f"min{min_turns}",
+                    regex.sub(r"\W+", "-", username_regex).strip("-")[:24],
+                    f"{datetime.now():%Y%m%d}",
+                )
+                if part
+            ),
             # Unique per render: htmx "settles" elements whose id survives a swap
             # by re-applying their attributes, which resets a canvas and blanks
             # the freshly drawn chart.
@@ -879,6 +1246,7 @@ async def _filtered_conversations(
 
     rows: list[dict] = []
     value_summary = None
+    below_min_turns = 0
     is_project_owner = project["owner_id"] == current_user["id"]
     if regex_error is None:
         result = await db.execute(
@@ -903,9 +1271,10 @@ async def _filtered_conversations(
             .order_by(ConversationLog.started_at.desc())
         )
         for log, username, name, turns, user_turns, last_turn_at in result.all():
-            if turns < min_turns or (
-                pattern is not None and not _search(pattern, username)
-            ):
+            if pattern is not None and not _search(pattern, username):
+                continue
+            if turns < min_turns:
+                below_min_turns += 1
                 continue
             duration = None
             if turns:
@@ -925,6 +1294,7 @@ async def _filtered_conversations(
                     "user_turns": user_turns,
                     "system_turns": turns - user_turns,
                     "duration_seconds": duration,
+                    "idle_tail": _idle_tail(log.ended_at, last_turn_at),
                     "tags": log.tags or [],
                     # Same rule as delete_conversation_htmx: the project owner
                     # or whoever had the conversation.
@@ -966,6 +1336,7 @@ async def _filtered_conversations(
         "value_regex_error": value_regex_error,
         "value_summary": value_summary,
         "rows": rows,
+        "below_min_turns": below_min_turns,
     }
 
 
@@ -977,7 +1348,7 @@ async def project_filtered_conversations_htmx(
     ctx: RuntimeContext = Depends(get_default_context),
     current_user: dict = Depends(get_current_project_viewer),
     username_regex: str = Form(""),
-    min_turns: int = Form(10, ge=0),
+    min_turns: int = Form(DEFAULT_MIN_TURNS, ge=0),
     doc_title_regex: str = Form(""),
     value_regex: str = Form(DEFAULT_DOC_VALUE_REGEX),
 ):
@@ -1005,7 +1376,14 @@ async def project_filtered_conversations_htmx(
     return ctx.templates_api.TemplateResponse(
         request=request,
         name="projects/conversation_filtered_content.html",
-        context={"request": request, "project": project, **table},
+        context={
+            "request": request,
+            "project": project,
+            **table,
+            "histogram_views": HISTOGRAM_VIEWS,
+            "default_min_turns": DEFAULT_MIN_TURNS,
+            "default_value_regex": DEFAULT_DOC_VALUE_REGEX,
+        },
     )
 
 
@@ -1109,7 +1487,7 @@ async def export_project_filtered_conversations(
     db: Annotated[AsyncSession, Depends(async_get_db)],
     current_user: dict = Depends(get_current_project_viewer),
     username_regex: str = Form(""),
-    min_turns: int = Form(10, ge=0),
+    min_turns: int = Form(DEFAULT_MIN_TURNS, ge=0),
     doc_title_regex: str = Form(""),
     value_regex: str = Form(DEFAULT_DOC_VALUE_REGEX),
 ):
@@ -1192,6 +1570,30 @@ async def get_conversation_transcript_htmx(
 
     conversation_user = await crud_users.get(db, id=conversation["user_id"])
     await _attach_documents(db, [conversation])
+    await _attach_summaries(db, [conversation], _viewer_tz(request))
+
+    # Neighbours in the list this was opened from: the viewer's own chats, or the project's.
+    # shortcut: ignores the list's bot/tag/search filters; carry them in the link if reviewers need it.
+    is_own = conversation["user_id"] == current_user["id"]
+    scope = (
+        ConversationLog.user_id == current_user["id"]
+        if is_own or not conversation["project_id"]
+        else ConversationLog.project_id == conversation["project_id"]
+    )
+    started = conversation["started_at"]
+    newer = await db.scalar(
+        select(ConversationLog.uuid)
+        .where(scope, ConversationLog.started_at > started)
+        .order_by(ConversationLog.started_at.asc())
+        .limit(1)
+    )
+    older = await db.scalar(
+        select(ConversationLog.uuid)
+        .where(scope, ConversationLog.started_at < started)
+        .order_by(ConversationLog.started_at.desc())
+        .limit(1)
+    )
+    known_tags = await _known_tags(db, scope)
 
     return ctx.templates_api.TemplateResponse(
         request=request,
@@ -1201,6 +1603,11 @@ async def get_conversation_transcript_htmx(
             "conversation": conversation,
             "turns": turns,
             "conversation_user": conversation_user,
+            "is_own": is_own,
+            "can_annotate": _can_annotate(current_user),
+            "newer_uuid": newer,
+            "older_uuid": older,
+            "known_tags": known_tags,
         },
     )
 

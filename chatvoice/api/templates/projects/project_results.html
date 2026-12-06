@@ -1,0 +1,68 @@
+{# ─── PROJECT RESULTS (swapped alone by search and pagination) ─── #}
+{# Lives in the search form via form=, so reloads after publish/delete keep this page #}
+<input type="hidden" name="page" value="{{ page }}" form="search-form">
+
+<p class="sr-only" role="status">
+    {% if search %}{{ total_count }} proyecto{{ 's' if total_count != 1 }} para «{{ search }}»{% endif %}
+</p>
+
+{% if projects %}
+<div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4" id="projects-grid">
+    {% for project in projects %}
+        {% include "projects/project_card.html" %}
+    {% endfor %}
+</div>
+
+{% if search %}
+<p class="text-sm text-base-content/70 mt-4">
+    {{ total_count }} proyecto{{ 's' if total_count != 1 }} para «{{ search }}»
+</p>
+{% endif %}
+
+{% if total_pages > 1 %}
+<nav class="flex justify-center mt-8" aria-label="Páginas">
+    <div class="join">
+        {% if page > 1 %}
+        <button class="join-item btn btn-sm" aria-label="Página anterior"
+                hx-post="{{ url_for('projects_list_htmx') }}"
+                hx-include="#search-form"
+                hx-vals='{"page": {{ page - 1 }}}'
+                hx-target="#projects-results">
+            <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 19l-7-7 7-7" />
+            </svg>
+        </button>
+        {% endif %}
+
+        {% for p in range(1, total_pages + 1) %}
+            {% if p == page %}
+            <span class="join-item btn btn-sm btn-primary pointer-events-none" aria-current="page">{{ p }}</span>
+            {% elif p <= 3 or p >= total_pages - 2 or (p >= page - 1 and p <= page + 1) %}
+            <button class="join-item btn btn-sm"
+                    hx-post="{{ url_for('projects_list_htmx') }}"
+                    hx-include="#search-form"
+                    hx-vals='{"page": {{ p }}}'
+                    hx-target="#projects-results">{{ p }}</button>
+            {% elif p == 4 or p == total_pages - 3 %}
+            <span class="join-item btn btn-sm btn-disabled" aria-hidden="true">…</span>
+            {% endif %}
+        {% endfor %}
+
+        {% if page < total_pages %}
+        <button class="join-item btn btn-sm" aria-label="Página siguiente"
+                hx-post="{{ url_for('projects_list_htmx') }}"
+                hx-include="#search-form"
+                hx-vals='{"page": {{ page + 1 }}}'
+                hx-target="#projects-results">
+            <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7" />
+            </svg>
+        </button>
+        {% endif %}
+    </div>
+</nav>
+{% endif %}
+
+{% else %}
+{% include "projects/empty_state.html" %}
+{% endif %}

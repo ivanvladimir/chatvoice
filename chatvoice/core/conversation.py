@@ -22,6 +22,39 @@ def kb_key(project_pathname: str | Path) -> str:
         return str(path)  # project outside the conversations dir (console use)
 
 
+def script_errors(definition: dict) -> list[str]:
+    """Problems in the script, cleanup and strategies lines of a parsed
+    conversation YAML: lines that don't parse, or name an unknown command."""
+    from .commands import COMMANDS  # commands imports this module
+    from .parser import parse_line, parse_structured_command
+
+    sections = {
+        "script": definition.get("script") or [],
+        "cleanup": definition.get("cleanup") or [],
+    }
+    sections.update(
+        {
+            f"strategies.{k}": v or []
+            for k, v in (definition.get("strategies") or {}).items()
+        }
+    )
+    errors = []
+    for section, lines in sections.items():
+        for i, line in enumerate(lines, 1):
+            try:
+                chain = (
+                    parse_structured_command(line)
+                    if isinstance(line, dict)
+                    else parse_line(str(line))
+                )
+                for c in chain.commands:
+                    if not c.name.startswith(".") and c.name not in COMMANDS:
+                        raise ValueError(f"comando desconocido {c.name!r}")
+            except ValueError as e:
+                errors.append(f"{section}, línea {i} ({line!r}): {e}")
+    return errors
+
+
 class Conversation:
     def __init__(
         self,
@@ -94,27 +127,13 @@ class Conversation:
     def check_script(self, filename: str) -> None:
         """Parse every line now, so a typo fails when the bot loads with its
         location, not mid-chat when a participant reaches it."""
-        from .commands import COMMANDS  # commands imports this module
-        from .parser import parse_line, parse_structured_command
-
-        sections = {"script": self.commands, "cleanup": self.cleanup}
-        sections.update(
-            {f"strategies.{k}": v or [] for k, v in self.strategies.items()}
+        errors = script_errors(
+            {
+                "script": self.commands,
+                "cleanup": self.cleanup,
+                "strategies": self.strategies,
+            }
         )
-        errors = []
-        for section, lines in sections.items():
-            for i, line in enumerate(lines, 1):
-                try:
-                    chain = (
-                        parse_structured_command(line)
-                        if isinstance(line, dict)
-                        else parse_line(str(line))
-                    )
-                    for c in chain.commands:
-                        if not c.name.startswith(".") and c.name not in COMMANDS:
-                            raise ValueError(f"Unknown command {c.name!r}")
-                except ValueError as e:
-                    errors.append(f"{section} line {i} ({line!r}): {e}")
         if errors:
             raise ValueError(
                 f"Errors in {os.path.basename(filename)}:\n" + "\n".join(errors)

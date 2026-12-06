@@ -2,8 +2,9 @@
 <div x-data="documentViewModal()">
     <dialog x-ref="modal"
             class="modal"
-            :class="{ 'modal-open': isOpen }"
-            @click.self="close()">
+            aria-label="Documento"
+            x-effect="isOpen ? ($el.open || $el.showModal()) : ($el.open && $el.close())"
+            @close="isOpen && close()">
         <div class="modal-box max-w-2xl">
             <div id="document-view-body" class="min-h-[6rem]">
                 <div class="flex justify-center py-8">
@@ -15,7 +16,7 @@
             </div>
         </div>
         <form method="dialog" class="modal-backdrop">
-            <button @click="close()">close</button>
+            <button aria-label="Cerrar">cerrar</button>
         </form>
     </dialog>
 </div>
@@ -31,6 +32,9 @@ function documentViewModal() {
 
         open(detail) {
             if (!detail || !detail.url) return;
+            // don't flash the previously viewed document while the new one loads
+            document.getElementById('document-view-body').innerHTML =
+                '<div class="flex justify-center py-8"><span class="loading loading-spinner loading-md text-primary" aria-label="Cargando documento"></span></div>';
             this.isOpen = true;
             htmx.ajax('GET', detail.url, {
                 target: '#document-view-body',

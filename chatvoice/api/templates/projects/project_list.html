@@ -1,171 +1,120 @@
-{# ─── LOADING INDICATOR (Always in DOM to prevent HTMX warnings) ─── #}
+{% set sort_labels = {
+    ('created_at', 'desc'): 'Más recientes',
+    ('created_at', 'asc'): 'Más antiguos',
+    ('name', 'asc'): 'Nombre A-Z',
+    ('name', 'desc'): 'Nombre Z-A',
+} %}
+{% set owner_labels = [('', 'Todos'), ('mine', 'Míos'), ('shared', 'Compartidos conmigo')] %}
 <div class="relative">
-    <span id="protected-loading" class="loading loading-spinner loading-lg absolute top-24 left-1/2 -translate-x-1/2 hidden z-50 text-primary"></span>
+    <span id="protected-loading" class="hidden"></span>
+
+    <div class="mb-6">
+        <h1 class="text-2xl font-semibold">Mis proyectos</h1>
+        <p class="text-sm text-base-content/70 mt-1">Tus bots y los que otras personas compartieron contigo. Edita el guion, pruébalo y revisa sus conversaciones.</p>
+    </div>
 
     {# ─── TOOLBAR ─── #}
-    <div class="flex flex-col sm:flex-row gap-3 mb-6">
-        
-        <!-- Search -->
-        <div class="form-control flex-1">
-            <form id="search-form" class="join w-full"
+    <div class="flex flex-wrap gap-2 mb-3">
+        <div class="flex gap-2 w-full sm:w-auto sm:flex-1">
+            {# Search stays outside #projects-results so live search never replaces the field being typed in #}
+            <form id="search-form" role="search" class="join flex-1"
                   hx-post="{{ url_for('projects_list_htmx') }}"
-                  hx-target="#protected-content"
+                  hx-target="#projects-results"
+                  hx-trigger="submit, input changed delay:300ms from:#project-search, search from:#project-search"
+                  hx-vals='{"page": 1}'
                   hx-indicator="#search-spinner">
-                
                 <input type="hidden" name="sort_by" value="{{ sort_by }}">
                 <input type="hidden" name="sort_order" value="{{ sort_order }}">
-
-                <input type="text" 
-                       name="search" 
-                       placeholder="Buscar proyectos..." 
-                       class="input input-bordered join-item w-full"
-                       value="{{ search }}"
-                       hx-trigger="keyup changed delay:300ms, search" />
-                       
-                <button type="submit" class="btn join-item">
-                    <span id="search-spinner" class="loading loading-spinner loading-xs hidden"></span>
-                    <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                <input type="hidden" name="owner" value="{{ owner }}">
+                <input id="project-search"
+                       type="search"
+                       name="search"
+                       aria-label="Buscar proyectos"
+                       placeholder="Buscar por nombre o descripción"
+                       class="input input-bordered join-item w-full placeholder:text-base-content/70"
+                       value="{{ search }}" />
+                <button type="submit" class="btn join-item" aria-label="Buscar">
+                    <span id="search-spinner" class="htmx-indicator loading loading-spinner loading-xs"></span>
+                    <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
                         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
                     </svg>
                 </button>
             </form>
-        </div>
-       
-        {# ─── Sort Dropdown ─── #}
-        <div class="dropdown dropdown-end">
-            <div tabindex="0" role="button" class="btn btn-ghost">
-                <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 4h13M3 8h9m-9 4h6m4 0l4-4m0 0l4 4m-4-4v12" />
-                </svg>
-                Ordenar
+
+            {# ─── Sort: the button names the current order (icon only on phones) ─── #}
+            <div class="dropdown dropdown-end">
+                <div tabindex="0" role="button" class="btn btn-ghost max-sm:btn-square" aria-label="Ordenar: {{ sort_labels[(sort_by, sort_order)] }}">
+                    <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 4h13M3 8h9m-9 4h6m4 0l4-4m0 0l4 4m-4-4v12" />
+                    </svg>
+                    <span class="hidden sm:inline">{{ sort_labels[(sort_by, sort_order)] }}</span>
+                </div>
+                <ul tabindex="0" class="dropdown-content z-[1] menu p-2 shadow bg-base-100 rounded-box w-52 border border-base-300">
+                    {% for (by, order), label in sort_labels.items() %}
+                    <li>
+                        <button type="button"
+                                {% if by == sort_by and order == sort_order %}class="menu-active" aria-current="true"{% endif %}
+                                hx-post="{{ url_for('projects_list_htmx') }}"
+                                hx-include="#search-form"
+                                hx-vals='{"sort_by": "{{ by }}", "sort_order": "{{ order }}", "page": 1}'
+                                hx-target="#protected-content">{{ label }}</button>
+                    </li>
+                    {% endfor %}
+                </ul>
             </div>
-            <ul tabindex="0" class="dropdown-content z-[1] menu p-2 shadow bg-base-100 rounded-box w-52">
-                <li>
-                    <a hx-post="{{ url_for('projects_list_htmx') }}"
-                       hx-include="#search-form"
-                       hx-vals='{"sort_by": "created_at", "sort_order": "desc"}'
-                       hx-target="#protected-content"
-                       class="{{ 'active' if sort_by == 'created_at' and sort_order == 'desc' else '' }}">
-                        Más recientes
-                    </a>
-                </li>
-                <li>
-                    <a hx-post="{{ url_for('projects_list_htmx') }}"
-                       hx-include="#search-form"
-                       hx-vals='{"sort_by": "created_at", "sort_order": "asc"}'
-                       hx-target="#protected-content"
-                       class="{{ 'active' if sort_by == 'created_at' and sort_order == 'asc' else '' }}">
-                        Más antiguos
-                    </a>
-                </li>
-                <li>
-                    <a hx-post="{{ url_for('projects_list_htmx') }}"
-                       hx-include="#search-form"
-                       hx-vals='{"sort_by": "name", "sort_order": "asc"}'
-                       hx-target="#protected-content"
-                       class="{{ 'active' if sort_by == 'name' and sort_order == 'asc' else '' }}">
-                        Nombre A-Z
-                    </a>
-                </li>
-                <li>
-                    <a hx-post="{{ url_for('projects_list_htmx') }}"
-                       hx-include="#search-form"
-                       hx-vals='{"sort_by": "name", "sort_order": "desc"}'
-                       hx-target="#protected-content"
-                       class="{{ 'active' if sort_by == 'name' and sort_order == 'desc' else '' }}">
-                        Nombre Z-A
-                    </a>
-                </li>
-            </ul>
         </div>
 
-        <!-- Import Button -->
-        <button class="btn btn-ghost"
-                @click="document.dispatchEvent(new CustomEvent('openImportModal'))">
-            <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
-            </svg>
-            Importar
-        </button>
-
-        <!-- Create Button -->
-        <button class="btn btn-primary"
-                @click="document.dispatchEvent(new CustomEvent('openCreateModal'))">
-            <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 6v6m0 0v6m0-6h6m-6 0H6" />
-            </svg>
-            Nuevo
-        </button>
+        {% if can_create %}
+        <div class="flex gap-2 w-full sm:w-auto">
+            <button class="btn btn-ghost flex-1 sm:flex-none"
+                    @click="document.dispatchEvent(new CustomEvent('openImportModal'))">
+                <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
+                </svg>
+                Importar
+            </button>
+            <button class="btn btn-primary flex-1 sm:flex-none"
+                    @click="document.dispatchEvent(new CustomEvent('openCreateModal'))">
+                <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 6v12m6-6H6" />
+                </svg>
+                Crear proyecto
+            </button>
+        </div>
+        {% endif %}
     </div>
 
-    {# ─── PROJECTS GRID ─── #}
-    {% if projects %}
-    <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4" id="projects-grid">
-        {% for project in projects %}
-            {% include "projects/project_card.html" %}
+    {# ─── Ownership filter ─── #}
+    <div class="flex flex-wrap gap-1 mb-6" role="group" aria-label="Mostrar">
+        {% for value, label in owner_labels %}
+        <button type="button"
+                class="btn btn-sm {{ 'btn-neutral' if value == owner else 'btn-ghost' }}"
+                aria-pressed="{{ 'true' if value == owner else 'false' }}"
+                hx-post="{{ url_for('projects_list_htmx') }}"
+                hx-include="#search-form"
+                hx-vals='{"owner": "{{ value }}", "page": 1}'
+                hx-target="#protected-content">{{ label }}</button>
         {% endfor %}
     </div>
 
-    {# ─── PAGINATION ─── #}
-    {% if total_pages > 1 %}
-    <div class="flex justify-center mt-8">
-        <div class="join">
-            {% if page > 1 %}
-            <button class="join-item btn btn-sm"
-                    hx-post="{{ url_for('projects_list_htmx') }}"
-                    hx-include="#search-form"
-                    hx-vals='{"page": {{ page - 1 }}}'
-                    hx-target="#protected-content"
-                    hx-indicator="#protected-loading">
-                <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 19l-7-7 7-7" />
-                </svg>
-            </button>
-            {% endif %}
-            
-            {% for p in range(1, total_pages + 1) %}
-                {% if p == page %}
-                <button class="join-item btn btn-sm btn-primary">{{ p }}</button>
-                {% elif p <= 3 or p >= total_pages - 2 or (p >= page - 1 and p <= page + 1) %}
-                <button class="join-item btn btn-sm"
-                        hx-post="{{ url_for('projects_list_htmx') }}"
-                        hx-include="#search-form"
-                        hx-vals='{"page": {{ p }}}'
-                        hx-target="#protected-content"
-                        hx-indicator="#protected-loading">
-                    {{ p }}
-                </button>
-                {% elif p == 4 or p == total_pages - 3 %}
-                <button class="join-item btn btn-sm btn-disabled">...</button>
-                {% endif %}
+    <div id="projects-results">
+        {% include "projects/project_results.html" %}
+    </div>
+
+    {# ─── Recently deleted: undo outlives the toast ─── #}
+    {% if deleted %}
+    <details class="mt-10 border-t border-base-300 pt-4">
+        <summary class="cursor-pointer text-sm font-medium">Eliminados recientemente ({{ deleted | length }})</summary>
+        <ul class="mt-3 divide-y divide-base-300 text-sm">
+            {% for item in deleted %}
+            <li class="flex items-center justify-between gap-3 py-2">
+                <span class="truncate min-w-0">{{ item.name }}</span>
+                <button type="button" class="btn btn-sm btn-ghost"
+                        hx-post="{{ url_for('restore_project_htmx', project_uuid=item.uuid) }}"
+                        hx-swap="none">Recuperar</button>
+            </li>
             {% endfor %}
-            
-            {% if page < total_pages %}
-            <button class="join-item btn btn-sm"
-                    hx-post="{{ url_for('projects_list_htmx') }}"
-                    hx-include="#search-form"
-                    hx-vals='{"page": {{ page + 1 }}}'
-                    hx-target="#protected-content"
-                    hx-indicator="#protected-loading">
-                <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7" />
-                </svg>
-            </button>
-            {% endif %}
-        </div>
-    </div>
+        </ul>
+    </details>
     {% endif %}
-
-    {# ─── RESULTS COUNT ─── #}
-    <div class="text-center text-base-content/50 text-sm mt-4">
-        {{ total_count }} proyecto{{ 's' if total_count != 1 }} encontrado{{ 's' if total_count != 1 }}
-        {% if search %}para "<span class="text-base-content/70">{{ search }}</span>"{% endif %}
-    </div>
-
-    {% else %}
-    {# ─── EMPTY STATE ─── #}
-    {% include "projects/empty_state.html" %}
-    {% endif %}
-
-</div>{# End of relative wrapper #}
-
+</div>

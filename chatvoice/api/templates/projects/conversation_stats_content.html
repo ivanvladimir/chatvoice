@@ -1,366 +1,242 @@
-{% macro fmt_seconds(value) -%}
-{%- if value is none -%}
-&mdash;
-{%- else -%}
-{%- set total = value | round(1) -%}
-{%- if total >= 3600 -%}
-{{ (total // 3600) | int }}h {{ ((total % 3600) // 60) | int }}m
-{%- elif total >= 60 -%}
-{{ (total // 60) | int }}m {{ (total % 60) | round(0) | int }}s
-{%- else -%}
-{{ total }}s
-{%- endif -%}
-{%- endif -%}
+{% import 'projects/_stats_macros.html' as ui with context %}
+{% from 'projects/_stats_macros.html' import fmt_seconds, fmt_num %}
+
+
+
+{% macro fmt(value, seconds) -%}{{ fmt_seconds(value) if seconds else fmt_num(value) }}{%- endmacro %}
+
+{% macro iqr(agg, seconds) -%}
+{%- if agg.q1 is none -%}&mdash;{%- else -%}{{ fmt(agg.q1, seconds) }}–{{ fmt(agg.q3, seconds) }}{%- endif -%}
 {%- endmacro %}
 
-{% macro fmt_num(value) -%}
-{%- if value is none -%}
-&mdash;
-{%- else -%}
-{{ value | round(1) }}
-{%- endif -%}
-{%- endmacro %}
+{% set query = {'username_regex': username_regex, 'min_turns': min_turns} | urlencode %}
 
-<div class="space-y-6">
+{# One row of the distributions table; the metric name opens its histogram #}
+{% macro dist_row(metric, note, agg, seconds=False) %}
+<tr>
+    <th scope="row" class="font-normal">
+        <a data-stats-link href="{{ url_for('show_project_histogram', project_uuid=project.uuid, metric=metric) }}?{{ query }}" class="link decoration-base-content/30 underline-offset-2 hover:decoration-current font-medium">{{ histogram_views[metric].title }}</a>
+        <span class="block text-xs text-base-content/70">{{ note }}</span>
+    </th>
+    <td class="text-right">{{ agg.n }}</td>
+    <td class="text-right font-semibold">{{ fmt(agg.median, seconds) }}</td>
+    <td class="text-right whitespace-nowrap">{{ iqr(agg, seconds) }}</td>
+    <td class="text-right">{{ fmt(agg.avg, seconds) }}</td>
+    <td class="text-right">{{ fmt(agg.std, seconds) }}</td>
+    <td class="text-right">{{ fmt(agg.min, seconds) }}</td>
+    <td class="text-right">{{ fmt(agg.max, seconds) }}</td>
+</tr>
+{% endmacro %}
 
-    {# ─── HEADER ─── #}
-    <div class="flex items-center justify-between gap-2">
-        <div>
-            <h1 class="text-xl font-semibold">Estadísticas de conversaciones</h1>
-            <p class="text-sm text-base-content/50">{{ project.name }}</p>
-        </div>
-        <div class="flex flex-wrap justify-end gap-1">
-            <a href="{{ url_for('show_project_conversations', project_uuid=project.uuid) }}" class="btn btn-ghost btn-sm gap-1.5">
-                <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 19l-7-7m0 0l7-7m-7 7h18" />
-                </svg>
-                Ver conversaciones
-            </a>
-            <a id="stats-table-link" href="{{ url_for('show_project_filtered_conversations', project_uuid=project.uuid) }}?{{ {'username_regex': username_regex, 'min_turns': min_turns} | urlencode }}" class="btn btn-ghost btn-sm gap-1.5">
-                <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 10h18M3 14h18M10 3v18M5 21h14a2 2 0 002-2V5a2 2 0 00-2-2H5a2 2 0 00-2 2v14a2 2 0 002 2z" />
-                </svg>
-                Ver tabla de conversaciones
-            </a>
-        </div>
-    </div>
+<div class="flex flex-col gap-5">
 
-    {# ─── FILTER FORM ─── #}
-    <form id="stats-filter-form"
-          class="card bg-base-200 p-4 gap-3"
+    {{ ui.header(project, 'Estadísticas') }}
+    {{ ui.nav(project, 'summary', histogram_views, query) }}
+
+    {# ─── FILTERS ─── #}
+    <form id="stats-filter-form" data-stats-form
+          class="border border-base-300 rounded-box"
           hx-post="{{ url_for('project_conversation_stats_htmx', project_uuid=project.uuid) }}"
           hx-trigger="submit, input delay:400ms"
           hx-target="#stats-results"
           hx-select="#stats-results"
           hx-swap="outerHTML"
-          hx-select-oob="#stats-regex-error,#stats-table-link"
-          hx-indicator="#stats-search-spinner">
-
-        <input type="hidden" name="searched" value="1">
-
-        <div class="grid grid-cols-1 md:grid-cols-3 gap-3 items-start">
-            <div class="form-control md:col-span-2">
-                <label class="label pt-0">
-                    <span class="label-text font-medium">Usuario (expresión regular)</span>
-                </label>
-                <input type="text"
-                       name="username_regex"
-                       value="{{ username_regex }}"
-                       placeholder="p. ej. ^admin_ o \.edu$ (vacío = todos)"
-                       class="input input-bordered w-full font-mono text-sm {{ 'input-error' if regex_error else '' }}" />
-                <div id="stats-regex-error">
-                    {% if regex_error %}
-                    <label class="label pb-0">
-                        <span class="label-text-alt text-error">Expresión regular inválida: {{ regex_error }}</span>
-                    </label>
-                    {% endif %}
-                </div>
-            </div>
-
-            <div class="form-control">
-                <label class="label pt-0">
-                    <span class="label-text font-medium">Mínimo de turnos</span>
-                </label>
-                <input type="number"
-                       name="min_turns"
-                       min="0"
-                       value="{{ min_turns }}"
-                       class="input input-bordered w-full" />
-            </div>
-        </div>
-
-        <div class="flex justify-end">
-            <button type="submit" class="btn btn-primary btn-sm gap-1.5">
-                <span id="stats-search-spinner" class="loading loading-spinner loading-xs hidden"></span>
-                Aplicar filtros
-            </button>
-        </div>
+          hx-select-oob="#stats-username_regex-error"
+          hx-indicator="#stats-spinner">
+        {# Set by "Mostrar turnos": the turn table then stays open while filtering #}
+        <input type="hidden" name="show_turns" id="stats-turns-flag" value="{{ '1' if show_turns }}" data-default="">
+        {% call ui.filter_panel() %}
+        {{ ui.regex_field('stats', 'username_regex', 'Usuario (expresión regular)', username_regex, regex_error, 'p. ej. ^p0 o \.edu$ (vacío = todos)') }}
+        {{ ui.min_turns_field('stats', min_turns, default_min_turns) }}
+        <div class="md:col-span-2 flex justify-end gap-2">{{ ui.form_actions('stats') }}</div>
+        {% endcall %}
     </form>
+    {{ ui.live_region() }}
 
-    <div id="stats-results" class="space-y-6">
-    {% if stats %}
-    {# ─── AGGREGATE STATS ─── #}
-    <div class="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        <div class="stats bg-base-200 shadow-sm">
-            <div class="stat">
-                <div class="stat-title">Conversaciones</div>
-                <div class="stat-value text-2xl">{{ stats.num_conversations }}</div>
-            </div>
-        </div>
-        <div class="stats bg-base-200 shadow-sm">
-            <div class="stat">
-                <div class="stat-title">Total de turnos</div>
-                <div class="stat-value text-2xl">{{ stats.total_turns }}</div>
-            </div>
-        </div>
-        <div class="stats bg-base-200 shadow-sm">
-            <div class="stat">
-                <div class="stat-title">Turnos por conversación</div>
-                <div class="stat-value text-2xl">{{ fmt_num(stats.turns.avg) }}</div>
-                <div class="stat-desc">min {{ stats.turns.min | int if stats.turns.min is not none else '—' }} &middot; max {{ stats.turns.max | int if stats.turns.max is not none else '—' }} &middot; σ {{ fmt_num(stats.turns.std) }}</div>
-                <div class="stat-actions mt-2">
-                    <a href="{{ url_for('show_project_histogram', project_uuid=project.uuid, metric='turns') }}?{{ {'username_regex': username_regex, 'min_turns': min_turns} | urlencode }}" class="btn btn-ghost btn-xs gap-1">
-                        <svg xmlns="http://www.w3.org/2000/svg" class="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z" />
-                        </svg>
-                        Ver histograma
-                    </a>
-                </div>
-            </div>
-        </div>
-        <div class="stats bg-base-200 shadow-sm">
-            <div class="stat">
-                <div class="stat-title">Duración de conversación</div>
-                <div class="stat-value text-2xl">{{ fmt_seconds(stats.duration_seconds.avg) }}</div>
-                <div class="stat-desc">min {{ fmt_seconds(stats.duration_seconds.min) }} &middot; max {{ fmt_seconds(stats.duration_seconds.max) }} &middot; σ {{ fmt_seconds(stats.duration_seconds.std) }}</div>
-                <div class="stat-actions mt-2">
-                    <a href="{{ url_for('show_project_histogram', project_uuid=project.uuid, metric='duration') }}?{{ {'username_regex': username_regex, 'min_turns': min_turns} | urlencode }}" class="btn btn-ghost btn-xs gap-1">
-                        <svg xmlns="http://www.w3.org/2000/svg" class="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z" />
-                        </svg>
-                        Ver histograma
-                    </a>
-                </div>
-            </div>
-        </div>
-        <div class="stats bg-base-200 shadow-sm lg:col-span-2">
-            <div class="stat">
-                <div class="stat-title">Tiempo de respuesta del usuario por turno</div>
-                <div class="stat-value text-2xl">{{ fmt_seconds(stats.user_turn_seconds.avg) }}</div>
-                <div class="stat-desc">min {{ fmt_seconds(stats.user_turn_seconds.min) }} &middot; max {{ fmt_seconds(stats.user_turn_seconds.max) }} &middot; σ {{ fmt_seconds(stats.user_turn_seconds.std) }} &middot; tiempo entre el turno anterior del sistema y la respuesta del usuario</div>
-                <div class="stat-actions mt-2">
-                    <a href="{{ url_for('show_project_histogram', project_uuid=project.uuid, metric='user_response') }}?{{ {'username_regex': username_regex, 'min_turns': min_turns} | urlencode }}" class="btn btn-ghost btn-xs gap-1">
-                        <svg xmlns="http://www.w3.org/2000/svg" class="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z" />
-                        </svg>
-                        Ver histograma
-                    </a>
-                </div>
-            </div>
-        </div>
-        <div class="stats bg-base-200 shadow-sm lg:col-span-2">
-            <div class="stat">
-                <div class="stat-title">Tiempo de respuesta del sistema por turno</div>
-                <div class="stat-value text-2xl">{{ fmt_seconds(stats.system_turn_seconds.avg) }}</div>
-                <div class="stat-desc">min {{ fmt_seconds(stats.system_turn_seconds.min) }} &middot; max {{ fmt_seconds(stats.system_turn_seconds.max) }} &middot; σ {{ fmt_seconds(stats.system_turn_seconds.std) }} &middot; tiempo entre el turno anterior del usuario y la respuesta del sistema</div>
-                <div class="stat-actions mt-2">
-                    <a href="{{ url_for('show_project_histogram', project_uuid=project.uuid, metric='system_response') }}?{{ {'username_regex': username_regex, 'min_turns': min_turns} | urlencode }}" class="btn btn-ghost btn-xs gap-1">
-                        <svg xmlns="http://www.w3.org/2000/svg" class="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z" />
-                        </svg>
-                        Ver histograma
-                    </a>
-                </div>
-            </div>
-        </div>
-    </div>
+    {% set n = stats.num_conversations if stats else 0 %}
+    {% set below = stats.below_min_turns if stats else 0 %}
+    <div id="stats-results" class="flex flex-col gap-6 transition-opacity"
+         data-result-summary="{{ 'Expresión regular inválida; los resultados no se actualizaron' if regex_error else ui.result_summary(n, below) }}">
+    {% if regex_error %}
+    {{ ui.regex_error_state('stats-username_regex') }}
+    {% elif not stats or stats.num_conversations == 0 %}
+    {{ ui.empty_state(username_regex, min_turns, below) }}
+    {% else %}
 
-    {# ─── USER STATS ─── #}
-    <div class="grid grid-cols-2 lg:grid-cols-3 gap-4">
-        <div class="stats bg-base-200 shadow-sm">
-            <div class="stat">
-                <div class="stat-title">Usuarios únicos</div>
-                <div class="stat-value text-2xl">{{ stats.unique_users }}</div>
-            </div>
+    {# ─── HEADLINE: medians, because one abandoned session skews the mean ─── #}
+    {% set block = 'group flex flex-col gap-1 p-4 hover:bg-base-200/60 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-primary transition-colors' %}
+    <div class="grid sm:grid-cols-3 border border-base-300 rounded-box divide-y sm:divide-y-0 sm:divide-x divide-base-300 overflow-hidden">
+        {# Not a link as a whole: it holds the "incluir todas" button #}
+        <div class="flex flex-col gap-1 p-4">
+            <span class="text-sm text-base-content/70">Conversaciones</span>
+            <span class="text-3xl font-semibold tabular-nums">{{ stats.num_conversations }}{% if below %}<span class="text-base font-normal text-base-content/70"> de {{ stats.num_conversations + below }}</span>{% endif %}</span>
+            <span class="text-sm text-base-content/70">{{ stats.unique_users }} {{ 'participante' if stats.unique_users == 1 else 'participantes' }} · {{ stats.total_turns }} turnos</span>
+            {% if below %}<span class="text-sm text-base-content/70">{{ below }} con menos de {{ min_turns }} turnos · <button type="button" class="link" data-min-turns="0">incluir todas</button></span>{% endif %}
+            <a data-stats-link class="text-sm text-[color-mix(in_oklab,var(--color-primary)_50%,black)] link link-hover mt-1 self-start max-sm:min-h-11 inline-flex items-center gap-1" href="{{ url_for('show_project_filtered_conversations', project_uuid=project.uuid) }}?{{ query }}">Ver tabla <svg xmlns="http://www.w3.org/2000/svg" class="h-3.5 w-3.5 inline -mt-0.5" aria-hidden="true" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 7l5 5m0 0l-5 5m5-5H6" /></svg></a>
         </div>
-        <div class="stats bg-base-200 shadow-sm">
-            <div class="stat">
-                <div class="stat-title">Conversaciones por usuario</div>
-                <div class="stat-value text-2xl">{{ fmt_num(stats.avg_conversations_per_user) }}</div>
-                <div class="stat-desc">promedio</div>
-            </div>
-        </div>
-        <div class="stats bg-base-200 shadow-sm">
-            <div class="stat">
-                <div class="stat-title">Usuario con más conversaciones</div>
-                <div class="stat-value text-2xl">{{ stats.top_user.count if stats.top_user else '—' }}</div>
-                <div class="stat-desc">{{ '@' + stats.top_user.username if stats.top_user else 'sin datos' }}</div>
-            </div>
-        </div>
-    </div>
-
-    {# ─── TEXT STATS (per role) ─── #}
-    <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        <div class="stats stats-vertical sm:stats-horizontal bg-base-200 shadow-sm">
-            <div class="stat">
-                <div class="stat-title">Textos de usuario</div>
-                <div class="stat-value text-xl">{{ stats.user_text.total }}</div>
-                <div class="stat-desc">total</div>
-                <div class="stat-actions mt-2">
-                    <a href="{{ url_for('show_project_histogram', project_uuid=project.uuid, metric='user_text') }}?{{ {'username_regex': username_regex, 'min_turns': min_turns} | urlencode }}" class="btn btn-ghost btn-xs gap-1">
-                        <svg xmlns="http://www.w3.org/2000/svg" class="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z" />
-                        </svg>
-                        Ver histograma
-                    </a>
-                </div>
-            </div>
-            <div class="stat">
-                <div class="stat-value text-xl">{{ stats.user_text.unique }}</div>
-                <div class="stat-desc">únicos</div>
-            </div>
-            <div class="stat">
-                <div class="stat-value text-xl">{{ stats.user_text.words_max if stats.user_text.words_max is not none else '—' }}</div>
-                <div class="stat-desc">máx. palabras/turno</div>
-            </div>
-            <div class="stat">
-                <div class="stat-value text-xl">{{ stats.user_text.words_min if stats.user_text.words_min is not none else '—' }}</div>
-                <div class="stat-desc">mín. palabras/turno</div>
-            </div>
-            <div class="stat">
-                <div class="stat-value text-xl">{{ fmt_num(stats.user_text.words_std) }}</div>
-                <div class="stat-desc">desv. est. palabras/turno</div>
-            </div>
-        </div>
-        <div class="stats stats-vertical sm:stats-horizontal bg-base-200 shadow-sm">
-            <div class="stat">
-                <div class="stat-title">Textos de sistema</div>
-                <div class="stat-value text-xl">{{ stats.system_text.total }}</div>
-                <div class="stat-desc">total</div>
-                <div class="stat-actions mt-2">
-                    <a href="{{ url_for('show_project_histogram', project_uuid=project.uuid, metric='system_text') }}?{{ {'username_regex': username_regex, 'min_turns': min_turns} | urlencode }}" class="btn btn-ghost btn-xs gap-1">
-                        <svg xmlns="http://www.w3.org/2000/svg" class="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z" />
-                        </svg>
-                        Ver histograma
-                    </a>
-                </div>
-            </div>
-            <div class="stat">
-                <div class="stat-value text-xl">{{ stats.system_text.unique }}</div>
-                <div class="stat-desc">únicos</div>
-            </div>
-            <div class="stat">
-                <div class="stat-value text-xl">{{ stats.system_text.words_max if stats.system_text.words_max is not none else '—' }}</div>
-                <div class="stat-desc">máx. palabras/turno</div>
-            </div>
-            <div class="stat">
-                <div class="stat-value text-xl">{{ stats.system_text.words_min if stats.system_text.words_min is not none else '—' }}</div>
-                <div class="stat-desc">mín. palabras/turno</div>
-            </div>
-            <div class="stat">
-                <div class="stat-value text-xl">{{ fmt_num(stats.system_text.words_std) }}</div>
-                <div class="stat-desc">desv. est. palabras/turno</div>
-            </div>
-        </div>
-    </div>
-
-    <div class="flex justify-end -mt-3">
-        <a href="{{ url_for('show_project_histogram', project_uuid=project.uuid, metric='text_compare') }}?{{ {'username_regex': username_regex, 'min_turns': min_turns} | urlencode }}" class="btn btn-ghost btn-xs gap-1">
-            <svg xmlns="http://www.w3.org/2000/svg" class="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z" />
-            </svg>
-            Comparar palabras por turno: usuario y sistema
+        <a data-stats-link class="{{ block }}" href="{{ url_for('show_project_histogram', project_uuid=project.uuid, metric='turns') }}?{{ query }}">
+            <span class="text-sm text-base-content/70">Turnos por conversación</span>
+            <span class="text-3xl font-semibold tabular-nums">{{ fmt_num(stats.turns.median) }}</span>
+            <span class="text-sm text-base-content/70">mediana · <abbr title="Rango intercuartílico: del primer al tercer cuartil" class="no-underline">RIC</abbr> {{ iqr(stats.turns, False) }}</span>
+            <span class="text-sm text-[color-mix(in_oklab,var(--color-primary)_50%,black)] group-hover:underline mt-1">Ver histograma <svg xmlns="http://www.w3.org/2000/svg" class="h-3.5 w-3.5 inline -mt-0.5" aria-hidden="true" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 7l5 5m0 0l-5 5m5-5H6" /></svg></span>
+        </a>
+        <a data-stats-link class="{{ block }}" href="{{ url_for('show_project_histogram', project_uuid=project.uuid, metric='duration') }}?{{ query }}">
+            <span class="text-sm text-base-content/70">Duración de conversación</span>
+            <span class="text-3xl font-semibold tabular-nums">{{ fmt_seconds(stats.duration_seconds.median) }}</span>
+            <span class="text-sm text-base-content/70">mediana · <abbr title="Rango intercuartílico: del primer al tercer cuartil" class="no-underline">RIC</abbr> {{ iqr(stats.duration_seconds, True) }}</span>
+            <span class="text-sm text-[color-mix(in_oklab,var(--color-primary)_50%,black)] group-hover:underline mt-1">Ver histograma <svg xmlns="http://www.w3.org/2000/svg" class="h-3.5 w-3.5 inline -mt-0.5" aria-hidden="true" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 7l5 5m0 0l-5 5m5-5H6" /></svg></span>
         </a>
     </div>
 
-    {# ─── TURNS TABLE ─── #}
-    <div class="card bg-base-200 p-4">
-        <div class="flex items-center justify-between gap-2 mb-3">
-            <h2 class="font-medium">Turnos ({{ rows | length }})</h2>
-            <input type="text"
-                   id="stats-turns-search"
-                   placeholder="Buscar en la tabla (texto o expresión regular)..."
-                   class="input input-bordered input-sm w-full max-w-sm"
-                   oninput="filterStatsTurnsTable(this.value)" />
+    {# ─── DISTRIBUTIONS ─── #}
+    <section aria-labelledby="stats-dist-title" class="flex flex-col gap-2">
+        <div class="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+            <h2 id="stats-dist-title" class="text-base font-semibold">Distribuciones</h2>
+            <a data-stats-link href="{{ url_for('show_project_histogram', project_uuid=project.uuid, metric='text_compare') }}?{{ query }}" class="link text-sm">Comparar: {{ histogram_views.text_compare.title }}</a>
         </div>
-
-        <div class="overflow-x-auto">
-            <table class="table table-sm table-zebra">
+        <div class="overflow-x-auto border border-base-300 rounded-box">
+            <table class="table table-sm tabular-nums">
+                <caption class="sr-only">Resumen de cada métrica; el nombre abre su histograma</caption>
                 <thead>
-                    <tr>
-                        <th>Usuario</th>
-                        <th>Fecha</th>
-                        <th>#</th>
-                        <th>Rol</th>
-                        <th>Texto</th>
-                        <th>Conversación</th>
+                    <tr class="text-base-content/80">
+                        <th scope="col">Métrica</th>
+                        <th scope="col" class="text-right"><abbr title="Número de valores" class="no-underline">n</abbr></th>
+                        <th scope="col" class="text-right">Mediana</th>
+                        <th scope="col" class="text-right"><abbr title="Rango intercuartílico: del primer al tercer cuartil">RIC</abbr></th>
+                        <th scope="col" class="text-right">Media</th>
+                        <th scope="col" class="text-right"><abbr title="Desviación estándar">Desv. est.</abbr></th>
+                        <th scope="col" class="text-right">Mín</th>
+                        <th scope="col" class="text-right">Máx</th>
                     </tr>
                 </thead>
-                <tbody id="stats-turns-tbody">
+                <tbody>
+                    {{ dist_row('turns', 'n = conversaciones', stats.turns) }}
+                    {% set idle_note = (' · ' ~ stats.idle_endings ~ ' con más de ' ~ idle_tail_minutes ~ ' min sin actividad al final') if stats.idle_endings else '' %}
+                    {{ dist_row('duration', 'Del inicio al cierre' ~ idle_note, stats.duration_seconds, True) }}
+                    {{ dist_row('user_response', 'Tiempo desde el turno anterior del sistema', stats.user_turn_seconds, True) }}
+                    {{ dist_row('system_response', 'Tiempo desde el turno anterior del usuario', stats.system_turn_seconds, True) }}
+                    {{ dist_row('user_text', stats.user_text.total ~ ' textos, ' ~ stats.user_text.unique ~ ' distintos', stats.user_text.words) }}
+                    {{ dist_row('system_text', stats.system_text.total ~ ' textos, ' ~ stats.system_text.unique ~ ' distintos', stats.system_text.words) }}
+                </tbody>
+            </table>
+        </div>
+        <details class="text-sm" data-close-on-escape>
+            <summary class="link min-h-11 inline-flex items-center cursor-pointer">¿Cómo se calcula?</summary>
+            <dl class="mt-1 grid gap-2 max-w-prose text-base-content/80">
+                <div><dt class="font-medium text-base-content">Mediana y RIC</dt><dd>La mediana deja la mitad de los valores a cada lado. El rango intercuartílico (RIC) va del primer al tercer cuartil: ahí cae la mitad central de los datos. Se usan en lugar de la media porque una sola sesión muy larga no las mueve.</dd></div>
+                <div><dt class="font-medium text-base-content">Duración</dt><dd>Del inicio de la conversación a su cierre o, si no se cerró, a su último turno. Si se cerró más de {{ idle_tail_minutes }} min después del último turno, se cuenta como «sin actividad al final»: probablemente quedó una pestaña abierta.</dd></div>
+                <div><dt class="font-medium text-base-content">Tiempos de respuesta</dt><dd>Tiempo entre un turno y el anterior del otro participante. Incluye lo que tarde el usuario en escribir y, para el sistema, lo que tarde el modelo de lenguaje en contestar.</dd></div>
+                <div><dt class="font-medium text-base-content">Palabras por turno</dt><dd>Palabras separadas por espacios en cada texto. «Distintos» cuenta los textos únicos: un mensaje fijo del guion repetido cuenta una vez.</dd></div>
+                <div><dt class="font-medium text-base-content">Mínimo de turnos</dt><dd>Solo cuentan las conversaciones con al menos ese número de turnos (usuario y sistema juntos).</dd></div>
+            </dl>
+        </details>
+    </section>
+
+    {# ─── PARTICIPANTS ─── #}
+    <section aria-labelledby="stats-people-title" class="flex flex-col gap-2">
+        <h2 id="stats-people-title" class="text-base font-semibold">Participantes</h2>
+        <dl class="grid sm:grid-cols-3 gap-x-6 gap-y-3 text-sm">
+            <div><dt class="text-base-content/70">Participantes distintos</dt><dd class="text-lg font-semibold tabular-nums">{{ stats.unique_users }}</dd></div>
+            <div><dt class="text-base-content/70">Conversaciones por participante (media)</dt><dd class="text-lg font-semibold tabular-nums">{{ fmt_num(stats.avg_conversations_per_user) }}</dd></div>
+            <div><dt class="text-base-content/70">Con más conversaciones</dt>
+                <dd class="text-lg font-semibold">{% if stats.top_user %}<span class="font-mono text-base">@{{ stats.top_user.username }}</span> <span class="tabular-nums">({{ stats.top_user.count }})</span>{% else %}&mdash;{% endif %}</dd></div>
+        </dl>
+    </section>
+
+    {# ─── TURNS: only on request, a project can have thousands ─── #}
+    <section id="stats-turns" aria-labelledby="stats-turns-title" class="flex flex-col gap-2">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+            <h2 id="stats-turns-title" class="text-base font-semibold">Turnos <span class="font-normal text-base-content/70">(<span id="stats-turns-count">{{ rows | length }}</span>)</span></h2>
+            {% if show_turns %}
+            <div class="w-full sm:max-w-sm">
+                <label for="stats-turns-search" class="sr-only">Buscar en los turnos</label>
+                <input type="search" id="stats-turns-search"
+                       placeholder="Buscar (texto o expresión regular)"
+                       class="input input-sm max-sm:h-11 w-full placeholder:text-base-content/70"
+                       data-search-target="stats-turns-tbody" data-search-count="stats-turns-count" data-search-note="stats-turns-search-note"
+                       aria-describedby="stats-turns-search-note"
+                       oninput="statsViews.search(this)" />
+                <p id="stats-turns-search-note" class="text-xs text-base-content/80 mt-1" hidden>No es una expresión regular válida; se busca como texto.</p>
+            </div>
+            {% endif %}
+        </div>
+        {% if not show_turns %}
+        <div class="flex flex-wrap items-center gap-3">
+            <button type="button" class="btn btn-outline btn-sm max-sm:min-h-11"
+                    onclick="window.statsFocusNext = 'stats-turns-search'; document.getElementById('stats-turns-flag').value = '1'; document.getElementById('stats-filter-form').requestSubmit()">
+                Mostrar los {{ rows | length }} turnos
+            </button>
+            <span class="text-sm text-base-content/70">Cada turno con su texto, rol y enlace a la conversación.</span>
+        </div>
+        {% else %}
+        <div class="overflow-x-auto border border-base-300 rounded-box">
+            <table class="table table-sm">
+                <caption class="sr-only">Turnos; los encabezados con flechas ordenan la tabla</caption>
+                <thead>
+                    <tr class="text-base-content/80">
+                        {{ ui.sort_header('Participante') }}
+                        {{ ui.sort_header('Fecha', hide_on_phone=True) }}
+                        {{ ui.sort_header('#', 'right', title='Número de turno en la conversación', hide_on_phone=True) }}
+                        {{ ui.sort_header('Rol', hide_on_phone=True) }}
+                        <th scope="col">Texto</th>
+                        <th scope="col"><span class="sr-only">Conversación</span></th>
+                    </tr>
+                </thead>
+                {# First 50 rows; "Mostrar más" reveals the rest #}
+                <tbody id="stats-turns-tbody" data-limit="50">
                     {% for row in rows %}
-                    <tr>
-                        <td class="whitespace-nowrap">
+                    <tr data-row {% if loop.index > 50 %}hidden{% endif %}>
+                        <td class="whitespace-nowrap align-top" data-sort="{{ row.username }}">
                             {{ row.name }}
-                            <span class="text-base-content/40">@{{ row.username }}</span>
+                            <span class="text-base-content/80 font-mono text-xs">@{{ row.username }}</span>
+                            {# On phones the hidden columns fold in here #}
+                            <span class="sm:hidden flex items-center gap-1.5 mt-1 text-xs text-base-content/80 tabular-nums">
+                                <time datetime="{{ row.created_at.isoformat() }}" data-local="datetime">{{ row.created_at.strftime('%d/%m/%Y %H:%M') }}</time>
+                                · #{{ row.sequence }}
+                                <span class="badge badge-xs {{ 'badge-primary' if row.role == 'user' else 'badge-outline' }}">{{ 'Usuario' if row.role == 'user' else 'Sistema' }}</span>
+                            </span>
                         </td>
-                        <td class="whitespace-nowrap">
+                        <td class="whitespace-nowrap tabular-nums align-top max-sm:hidden" data-sort="{{ row.created_at.isoformat() }}">
                             <time datetime="{{ row.created_at.isoformat() }}" data-local="datetime">{{ row.created_at.strftime('%d/%m/%Y %H:%M') }}</time>
                         </td>
-                        <td>{{ row.sequence }}</td>
-                        <td>
-                            <span class="badge badge-sm {{ 'badge-primary' if row.role == 'user' else 'badge-ghost' }}">
+                        <td class="text-right tabular-nums align-top max-sm:hidden" data-sort="{{ row.sequence }}">{{ row.sequence }}</td>
+                        <td class="align-top max-sm:hidden" data-sort="{{ row.role }}">
+                            <span class="badge badge-sm {{ 'badge-primary' if row.role == 'user' else 'badge-outline' }}">
                                 {{ 'Usuario' if row.role == 'user' else 'Sistema' }}
                             </span>
                         </td>
-                        <td class="max-w-md truncate" title="{{ row.text }}">{{ row.text }}</td>
-                        <td class="whitespace-nowrap">
-                            <a class="link link-hover link-primary inline-flex"
+                        <td class="align-top min-w-48 sm:max-w-md">
+                            <button type="button" class="line-clamp-2 text-left whitespace-normal break-words cursor-pointer max-sm:min-h-11"
+                                    aria-expanded="false" title="Mostrar todo el texto"
+                                    onclick="statsViews.toggleText(this)">{{ row.text }}</button>
+                        </td>
+                        <td class="whitespace-nowrap align-top">
+                            <a class="btn btn-ghost btn-square btn-sm max-sm:size-11 text-[color-mix(in_oklab,var(--color-primary)_50%,black)]"
                                target="_blank" rel="noopener"
-                               title="Ver conversación"
-                               aria-label="Ver conversación"
+                               title="Ver conversación (pestaña nueva)"
+                               aria-label="Ver conversación de @{{ row.username }} (se abre en una pestaña nueva)"
                                href="{{ url_for('conversation_view', conversation_uuid=row.conversation_uuid) }}">
-                                <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                                <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" aria-hidden="true" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                                     <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14" />
                                 </svg>
                             </a>
                         </td>
                     </tr>
-                    {% else %}
-                    <tr>
-                        <td colspan="6" class="text-center text-base-content/40 py-6">
-                            Ninguna conversación cumple los criterios de búsqueda.
-                        </td>
-                    </tr>
                     {% endfor %}
+                    <tr data-empty-row hidden>
+                        <td colspan="6" class="text-center text-base-content/70 py-6">Ningún turno coincide con la búsqueda.</td>
+                    </tr>
                 </tbody>
             </table>
         </div>
-    </div>
-
-    <script>
-        function filterStatsTurnsTable(query) {
-            const tbody = document.getElementById('stats-turns-tbody');
-            if (!tbody) return;
-
-            let re = null;
-            if (query) {
-                try { re = new RegExp(query, 'i'); } catch (e) { re = null; }
-            }
-
-            tbody.querySelectorAll('tr').forEach(function (row) {
-                if (!query) { row.hidden = false; return; }
-                const text = row.textContent || '';
-                const match = re ? re.test(text) : text.toLowerCase().includes(query.toLowerCase());
-                row.hidden = !match;
-            });
-        }
-    </script>
-    {% elif not regex_error %}
-    <div class="card bg-base-200 p-10 text-center text-base-content/50">
-        <p>Ajusta los filtros y presiona &laquo;Aplicar filtros&raquo; para calcular las estadísticas.</p>
-        <p class="text-xs mt-1">Por defecto no se cargan turnos: un proyecto puede tener demasiados.</p>
-    </div>
+        {% if rows | length > 50 %}
+        <button type="button" class="btn btn-ghost btn-sm max-sm:min-h-11 self-center" data-more-for="stats-turns-tbody" onclick="statsViews.more(this)">
+            Mostrar 50 más (quedan <span data-left>{{ rows | length - 50 }}</span>)
+        </button>
+        {% endif %}
+        {% endif %}
+    </section>
     {% endif %}
     </div>
 </div>
+{{ ui.script() }}

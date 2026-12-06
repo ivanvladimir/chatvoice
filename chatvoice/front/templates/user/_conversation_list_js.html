@@ -1,0 +1,116 @@
+{# ─── Behaviour for user/conversations_list.html: URL-backed paging/filters, reload after delete, bulk actions ─── #}
+<script>
+// Each history entry is a full page state (?page, ?bot, ?tag, ?q); the page shell reads it
+// on load (data-url-state), so going back just reloads that state.
+window.addEventListener('popstate', () => location.reload());
+
+// Selection survives the list reload that follows a bulk action.
+let keptSelection = [];
+
+function conversationList(opts) {
+    return {
+        url: opts.url,
+        page: opts.page,
+        bot: opts.bot,
+        tag: opts.tag,
+        q: opts.q,
+        uuids: opts.uuids,
+        selected: keptSelection.filter(uuid => opts.uuids.includes(uuid)),
+        bulkTagValue: '',
+        busy: false,
+
+        init() {
+            keptSelection = [];
+        },
+
+        values() {
+            return { page: this.page, bot: this.bot, tag: this.tag, q: this.q };
+        },
+
+        load() {
+            return htmx.ajax('POST', this.url, {
+                target: '#protected-content', swap: 'innerHTML', values: this.values()
+            });
+        },
+
+        go(page) {
+            this.page = page;
+            const query = new URLSearchParams();
+            if (page > 1) query.set('page', page);
+            for (const key of ['bot', 'tag', 'q']) if (this[key]) query.set(key, this[key]);
+            history.pushState({}, '', location.pathname + (query.size ? `?${query}` : ''));
+            this.load().then(() => {
+                window.scrollTo({ top: 0 });
+                document.querySelector('#protected-content h1')?.focus({ preventScroll: true });
+            });
+        },
+
+        // Stays on the same page and filters; the server steps back if the page emptied.
+        reload() {
+            return this.load();
+        },
+
+        allSelected() {
+            return this.uuids.length > 0 && this.uuids.every(uuid => this.selected.includes(uuid));
+        },
+        someSelected() {
+            return this.selected.length > 0 && !this.allSelected();
+        },
+        toggleAll(on) {
+            this.selected = on ? [...this.uuids] : [];
+        },
+
+        conversationUrl(uuid) {
+            return `{{ url_for('delete_conversation_htmx', conversation_uuid='00000000-0000-0000-0000-000000000000') }}`
+                .replace('00000000-0000-0000-0000-000000000000', uuid);
+        },
+
+        // One request per conversation with plain fetch, so failures add up to one summary
+        // instead of one htmx error toast each.
+        async runBulk(method, suffix, body) {
+            this.busy = true;
+            const headers = { 'Authorization': `Bearer ${localStorage.getItem('accessToken')}` };
+            const results = await Promise.allSettled(this.selected.map(uuid =>
+                fetch(this.conversationUrl(uuid) + suffix, { method, headers, body: body && new URLSearchParams(body) })
+                    .then(res => { if (!res.ok) throw new Error(res.status); })
+            ));
+            this.busy = false;
+            return results.filter(r => r.status === 'rejected').length;
+        },
+
+        toast(message, type) {
+            document.dispatchEvent(new CustomEvent('show-toast', { detail: { message, type } }));
+        },
+
+        bulkDelete() {
+            const n = this.selected.length;
+            document.dispatchEvent(new CustomEvent('openConfirmModal', { detail: {
+                title: n === 1 ? 'Eliminar 1 conversación' : `Eliminar ${n} conversaciones`,
+                message: `Se borrarán para siempre ${n === 1 ? 'esta conversación' : `estas ${n} conversaciones`}, con sus mensajes y documentos, también para el equipo de cada bot. No se puede deshacer.`,
+                confirmLabel: 'Eliminar para siempre',
+                run: async () => {
+                    const failed = await this.runBulk('DELETE', '');
+                    this.toast(failed
+                        ? `${n - failed} de ${n} eliminadas; ${failed} no se pudieron eliminar. Inténtalo otra vez.`
+                        : (n === 1 ? 'Conversación eliminada.' : `${n} conversaciones eliminadas.`),
+                        failed ? 'error' : 'success');
+                    this.reload();
+                },
+            }}));
+        },
+
+        async bulkTag() {
+            const tag = this.bulkTagValue.trim();
+            const n = this.selected.length;
+            if (!tag || !n) return;
+            const failed = await this.runBulk('POST', '/tags', { tag });
+            this.toast(failed
+                ? `Etiqueta «${tag}» añadida a ${n - failed} de ${n}; ${failed} fallaron. Inténtalo otra vez.`
+                : `Etiqueta «${tag}» añadida a ${n === 1 ? '1 conversación' : `${n} conversaciones`}.`,
+                failed ? 'error' : 'success');
+            keptSelection = [...this.selected];
+            this.reload();
+        },
+    };
+}
+</script>
