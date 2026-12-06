@@ -5,7 +5,7 @@ from typing import Any, Literal
 
 import bcrypt
 from fastapi.security import OAuth2PasswordBearer
-from jose import JWTError, jwt
+import jwt
 from pydantic import SecretStr
 from sqlalchemy import delete
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -171,7 +171,7 @@ async def verify_token(
         if payload.get("token_type") != expected_token_type or not payload.get("sub"):
             return None
         return TokenData(username_or_email=payload.get("sub"))
-    except JWTError:
+    except jwt.InvalidTokenError:
         return None
 
 
@@ -181,7 +181,7 @@ async def blacklist_token(token: str, db: AsyncSession) -> None:
         payload = jwt.decode(
             token, SECRET_KEY.get_secret_value(), algorithms=[ALGORITHM]
         )
-    except JWTError:
+    except jwt.InvalidTokenError:
         return  # forged or expired: nothing to revoke
     # Naive UTC both ways: SQLite drops the timezone when storing.
     now = datetime.now(UTC).replace(tzinfo=None)
@@ -241,7 +241,7 @@ def decode_ws_token(token: str) -> dict | None:
             SECRET_KEY.get_secret_value(),
             algorithms=[ALGORITHM],
         )
-    except JWTError:
+    except jwt.InvalidTokenError:
         return None
 
     if not payload or payload.get("token_type") != TokenType.WS_SESSION:

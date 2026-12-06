@@ -5,7 +5,6 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from ..models.user import User
 from .user import UserBrief
 
 
@@ -147,7 +146,6 @@ class ProjectRead(BaseModel):
     is_active: bool
     description: str | None
     owner_id: int
-    owner: User
     uuid: UUID
     created_at: datetime
     updated_at: datetime | None
