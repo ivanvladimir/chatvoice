@@ -1,5 +1,7 @@
 import asyncio
+import os
 import shutil
+from collections.abc import Awaitable, Callable
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -131,6 +133,78 @@ async def clone_project_directory(
         )
 
     return project_dir
+
+
+async def run_git(
+    project_dir: Path, *args: str, timeout: float = 10, network: bool = False
+) -> str:
+    """Run git in an existing project checkout; GitImportError on failure."""
+    process = await asyncio.create_subprocess_exec(
+        "git",
+        "-c",
+        "core.quotepath=false",
+        # Same rule as the clone: links become plain files (see above).
+        "-c",
+        "core.symlinks=false",
+        "-C",
+        str(project_dir),
+        *args,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+        # Never wait on a password prompt for a repo that went private
+        env={**os.environ, "GIT_TERMINAL_PROMPT": "0"},
+    )
+    try:
+        out, err = await asyncio.wait_for(process.communicate(), timeout=timeout)
+    except TimeoutError:
+        process.kill()
+        await process.wait()
+        raise GitImportError("Tiempo de espera agotado con git")
+    if process.returncode != 0:
+        stderr = err.decode(errors="replace")
+        raise GitImportError(
+            _clone_error_message(stderr) if network else f"git {args[0]} falló"
+        )
+    return out.decode(errors="replace")
+
+
+async def reload_project_directory(
+    project_dir: Path,
+    git_url: str,
+    before_change: Callable[[], Awaitable[None]] | None = None,
+) -> bool:
+    """Replace the project's files with the repository's latest commit.
+
+    Local edits and new files are discarded. Returns True when any .py
+    file is new or changed, so the caller can send it back to review.
+    `before_change` runs once the fetch succeeded, just before files change."""
+    await run_git(
+        project_dir,
+        "fetch",
+        "--depth",
+        "1",
+        "--",
+        validate_git_url(git_url),
+        "HEAD",
+        timeout=GIT_CLONE_TIMEOUT_SECONDS,
+        network=True,
+    )
+    try:
+        await run_git(project_dir, "cat-file", "-e", "FETCH_HEAD:main.yaml")
+    except GitImportError:
+        raise GitImportError(
+            "La versión del repositorio ya no es un proyecto chatvoice (falta main.yaml)"
+        )
+
+    def snapshot() -> dict[Path, bytes]:
+        return {p: p.read_bytes() for p in python_files(project_dir)}
+
+    before = await asyncio.to_thread(snapshot)
+    if before_change:
+        await before_change()
+    await run_git(project_dir, "reset", "--hard", "FETCH_HEAD")
+    await run_git(project_dir, "clean", "-fd")
+    return await asyncio.to_thread(snapshot) != before
 
 
 def python_files(project_dir: Path) -> list[Path]:

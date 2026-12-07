@@ -2,9 +2,10 @@ from typing import Any, Dict, Optional, Union
 
 from pydantic import BaseModel, Field
 
-from ..core.config import LLMProvider, LLMSettings, Settings
+from ..core.config import LLMProvider, Settings
+from ..core.logger import get_logger
 
-llm_client = None
+log = get_logger(__name__)
 
 
 class StructureResponse(BaseModel):
@@ -30,15 +31,11 @@ def _history_to_steps(history: list) -> list[dict]:
 
 
 def init_llm_client(settings: Settings):
-    if not isinstance(settings, LLMSettings):
-        pass
-
     if settings.LLM_PROVIDER == LLMProvider.GOOGLE:
         from google import genai
 
         API_KEY = settings.get_key()
-        llm_client = ("google", genai.Client(api_key=API_KEY))
-        return llm_client
+        return ("google", genai.Client(api_key=API_KEY))
 
 
 def llm_client_response(
@@ -93,22 +90,15 @@ def llm_client_response(
                 "schema": StructureResponse.model_json_schema(),
             }
 
+        # A failed call (rate limit, bad JSON) gives an empty answer of the
+        # expected type, so the chat goes on instead of crashing on a dict.
         try:
             interaction = llm_client.interactions.create(**kwargs)
-        except Exception as e:
-            print(e)
-            interaction = None
-        if interaction:
             if structured:
-                response = StructureResponse.model_validate_json(
+                return StructureResponse.model_validate_json(
                     interaction.output_text
-                )
-                return response.model_dump()
-            else:
-                return interaction.output_text
-        else:
-            return {}
-
-
-def get_llm_client():
-    return llm_client
+                ).model_dump()
+            return interaction.output_text or ""
+        except Exception:
+            log.exception("llm_call_failed")
+            return {} if structured else ""

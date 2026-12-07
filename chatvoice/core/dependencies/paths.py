@@ -69,23 +69,31 @@ def _build_jinja(username: Path, project_name: str) -> RuntimeContext:
                 data = tomllib.load(f)
         except tomllib.TOMLDecodeError:
             return default_runtime_context
+        dirs = {
+            key: directory / data.get(key, default)
+            for key, default in (
+                ("content_dir", settings.CONTENT_DIR_PATH),
+                ("templates_front", settings.TEMPLATES_FRONT_PATH),
+                ("templates_api", settings.TEMPLATES_API_PATH),
+            )
+        }
+        # A project's own paths must stay inside it: else content_dir = "/"
+        # serves any .md on the server, or another project's pages.
+        if any(
+            key in data and not dirs[key].resolve().is_relative_to(directory.resolve())
+            for key in dirs
+        ):
+            return default_runtime_context
         return RuntimeContext(
             root=directory,
-            content_dir=directory / data.get("content_dir", settings.CONTENT_DIR_PATH),
+            content_dir=dirs["content_dir"],
             # Project templates first, core as fallback: a project overrides only
             # the files (or blocks) it customizes instead of copying everything.
             templates_front=_sandboxed_templates(
-                [
-                    directory
-                    / data.get("templates_front", settings.TEMPLATES_FRONT_PATH),
-                    settings.TEMPLATES_FRONT_PATH,
-                ]
+                [dirs["templates_front"], settings.TEMPLATES_FRONT_PATH]
             ),
             templates_api=_sandboxed_templates(
-                [
-                    directory / data.get("templates_api", settings.TEMPLATES_API_PATH),
-                    settings.TEMPLATES_API_PATH,
-                ]
+                [dirs["templates_api"], settings.TEMPLATES_API_PATH]
             ),
             default=False,
             chat=data.get("chat", {}),

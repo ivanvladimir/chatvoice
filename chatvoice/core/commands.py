@@ -392,7 +392,8 @@ def cmd_llm_extract(
         llm_client, prompt, structured=True, history=ctx.get("history")
     )
 
-    if "status" in response:
+    # An empty status ("nothing to extract") is a normal answer, not a crash.
+    if response and response.get("status"):
         response = response["status"]
     else:
         yield from ()
@@ -534,7 +535,8 @@ def cmd_listen(
     variable = str(args[0])
     yield {"cmd": "listen"}
     user_input = callback()
-    evaluator.slots[variable] = user_input or ""
+    # update_slots, not slots[...]: `exec` reads the rebuilt context.
+    evaluator.update_slots({variable: user_input or ""})
     _record_turn(context, "user", user_input or "")
     return {
         "command": "listen",

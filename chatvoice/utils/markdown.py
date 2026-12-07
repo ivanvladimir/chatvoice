@@ -41,7 +41,7 @@ def markdown_page(
     safe_filename = f"{Path(view_name).stem}.md"
     file_path = (content_dir / safe_filename).resolve()
 
-    if not str(file_path).startswith(str(content_dir)):
+    if not file_path.is_relative_to(content_dir.resolve()):
         raise HTTPException(status_code=400, detail="Invalid page name")
 
     if not file_path.is_file():

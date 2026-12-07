@@ -1,7 +1,7 @@
 import asyncio
 from datetime import UTC, datetime, timedelta
 from enum import Enum
-from typing import Any, Literal
+from typing import Any
 
 import bcrypt
 from fastapi.security import OAuth2PasswordBearer
@@ -37,8 +37,6 @@ oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/v1/login")
 class TokenType(str, Enum):
     ACCESS = "access"
     REFRESH = "refresh"
-    EMAIL_VERIFICATION = "email_verification"
-    PASSWORD_RESET = "password_reset"
     WS_SESSION = "ws_session"
 
 
@@ -141,16 +139,6 @@ async def create_refresh_token(
     return _create_token(data, TokenType.REFRESH, expires_delta)
 
 
-def create_verification_token(
-    email: str,
-    token_type: Literal[TokenType.EMAIL_VERIFICATION, TokenType.PASSWORD_RESET],
-    expires_delta: timedelta,
-) -> str:
-    return _create_token(
-        data={"sub": email}, token_type=token_type, expires_delta=expires_delta
-    )
-
-
 # =============================================================================
 # JWT Token Verification
 # =============================================================================
@@ -198,33 +186,6 @@ async def blacklist_token(token: str, db: AsyncSession) -> None:
             expires_at=datetime.fromtimestamp(payload["exp"], UTC).replace(tzinfo=None),
         ),
     )
-
-
-def decode_verification_token(
-    token: str,
-    expected_type: Literal[TokenType.EMAIL_VERIFICATION, TokenType.PASSWORD_RESET],
-) -> str:
-    from .exceptions.http_exceptions import CustomException
-
-    try:
-        payload = jwt.decode(
-            token, SECRET_KEY.get_secret_value(), algorithms=[ALGORITHM]
-        )
-    except jwt.ExpiredSignatureError:
-        raise CustomException(
-            status_code=401, detail="El token ha expirado. Solicita un nuevo token."
-        )
-    except jwt.InvalidTokenError:
-        raise CustomException(
-            status_code=401, detail="El token proporcionado es incorrecto."
-        )
-
-    email = payload.get("sub")
-    if not email or payload.get("token_type") != expected_type:
-        raise CustomException(
-            status_code=401, detail="El token proporcionado es incorrecto."
-        )
-    return email
 
 
 # --- CHANGED: Renamed to be specific, returns None instead of raising HTTP errors ---

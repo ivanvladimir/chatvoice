@@ -22,6 +22,16 @@ def kb_key(project_pathname: str | Path) -> str:
         return str(path)  # project outside the conversations dir (console use)
 
 
+def _inside(root: str, rel: str) -> str:
+    """root/rel, refusing paths that leave root: a bot can't read another
+    project's files (or the server's)."""
+    root = os.path.realpath(root)
+    path = os.path.realpath(os.path.join(root, rel))
+    if os.path.commonpath([root, path]) != root:
+        raise ValueError(f"{rel} is outside {root}")
+    return path
+
+
 def script_errors(definition: dict) -> list[str]:
     """Problems in the script, cleanup and strategies lines of a parsed
     conversation YAML: lines that don't parse, or name an unknown command."""
@@ -88,7 +98,7 @@ class Conversation:
         slots_: dict = {},
     ):
         log.info(f"Starting loading conversation from: {project_pathname}")
-        filename = os.path.join(project_pathname, filename)
+        filename = _inside(project_pathname, filename)
         with open(filename, "r", encoding="utf-8") as stream:
             try:
                 definition = yaml.safe_load(stream)
@@ -141,7 +151,7 @@ class Conversation:
 
     def load_templates(self, templates={}, path="resources"):
         for template in templates:
-            template = os.path.join(self.project_pathname, path, template)
+            template = _inside(self.project_pathname, os.path.join(path, template))
             log.info(f"Starting loading templates from: {template}")
             with open(template, "r", encoding="utf-8") as stream:
                 try:
@@ -155,7 +165,7 @@ class Conversation:
 
     def load_prompts(self, prompts={}, path="resources"):
         for prompts_ in prompts:
-            prompts_ = os.path.join(self.project_pathname, path, prompts_)
+            prompts_ = _inside(self.project_pathname, os.path.join(path, prompts_))
             with open(prompts_, "r", encoding="utf-8") as stream:
                 try:
                     prompts_ = yaml.safe_load(stream)
@@ -181,12 +191,13 @@ class Conversation:
 
         restricted_globals = {"__builtins__": safe_builtins}
         restricted_locals = self._restricted_locals
-        plugins_dir = os.path.realpath(os.path.join(self.project_pathname, "plugins"))
+        plugins_dir = os.path.join(self.project_pathname, "plugins")
         for filename in plugins_:
-            plugin_path = os.path.realpath(os.path.join(plugins_dir, filename))
             # Else "../../other/project/plugins/x.py" loads unreviewed code.
-            if os.path.commonpath([plugins_dir, plugin_path]) != plugins_dir:
-                raise ValueError(f"Plugin outside {plugins_dir}: {filename}")
+            plugin_path = _inside(plugins_dir, filename)
+            # Only .py waits for review: editors can write plugins/x.txt.
+            if not plugin_path.endswith(".py"):
+                raise ValueError(f"Plugins must be .py files: {filename}")
             with open(plugin_path, "r") as f:
                 code = f.read()
             compiled_code = compile(code, plugin_path, "exec")

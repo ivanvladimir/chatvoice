@@ -21,8 +21,61 @@ def test_bad_yaml_raises_instead_of_exiting(tmp_path):
 
 def test_plugin_path_cannot_leave_plugins_dir(tmp_path):
     (tmp_path / "main.yaml").write_text("plugins: ['../../other/plugins/x.py']\n")
-    with pytest.raises(ValueError, match="Plugin outside"):
+    with pytest.raises(ValueError, match="outside"):
         Conversation(str(tmp_path), user_id=1)
+
+
+def test_plugin_must_be_py(tmp_path):
+    # Editors can write plugins/x.txt; only .py waits for admin review.
+    (tmp_path / "plugins").mkdir()
+    (tmp_path / "plugins" / "x.txt").write_text("raise SystemExit")
+    (tmp_path / "main.yaml").write_text("plugins: ['x.txt']\n")
+    with pytest.raises(ValueError, match=r"\.py"):
+        Conversation(str(tmp_path), user_id=1)
+
+
+def test_resources_cannot_leave_project(tmp_path):
+    (tmp_path / "main.yaml").write_text("prompts: ['../../other/prompts.yaml']\n")
+    with pytest.raises(ValueError, match="outside"):
+        Conversation(str(tmp_path), user_id=1)
+
+
+def _drain(gen):
+    try:
+        while True:
+            next(gen)
+    except StopIteration as stop:
+        return stop.value
+
+
+def test_exec_sees_value_from_listen():
+    from chatvoice.core.commands import cmd_exec, cmd_listen
+
+    ev = ExpressionEvaluator({"up": str.upper}, {})
+    _drain(cmd_listen(["x"], {}, ev, lambda: "hola"))
+    assert _drain(cmd_exec(["up", "x"], {}, ev, None))["value"] == "HOLA"
+
+
+def test_llm_extract_with_nothing_extracted(monkeypatch):
+    from chatvoice.core import commands
+
+    monkeypatch.setattr(commands, "llm_client_response", lambda *a, **k: {"status": {}})
+    ev = ExpressionEvaluator({}, {})
+    ctx = {"llm_client": ("google", object())}
+    assert _drain(commands.cmd_llm_extract(["p"], ctx, ev, None))["ok"] is False
+
+
+def test_llm_failure_gives_empty_answer_of_right_type():
+    from chatvoice.utils.llm import llm_client_response
+
+    class Down:
+        class interactions:
+            @staticmethod
+            def create(**kwargs):
+                raise RuntimeError("429")
+
+    assert llm_client_response(("google", Down()), "hola") == ""
+    assert llm_client_response(("google", Down()), "hola", structured=True) == {}
 
 
 def test_python_files_finds_code_but_skips_git(tmp_path):

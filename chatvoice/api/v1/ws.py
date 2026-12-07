@@ -6,7 +6,6 @@ from typing import Annotated
 
 from fastapi import (
     APIRouter,
-    Cookie,
     Depends,
     HTTPException,
     Request,
@@ -24,7 +23,7 @@ from ...core.db.database import async_get_db
 from ...core.dependencies.paths import RuntimeContext, get_project_context
 from ...core.interpreter import Interpreter
 from ...core.logger import get_logger
-from ...core.security import TokenType, create_ws_session_token, decode_ws_token
+from ...core.security import TokenType, create_ws_session_token
 from ...core.types import UserRole
 from ...crud.conversations import crud_conversation_logs
 from ...crud.projects import crud_projects
@@ -272,7 +271,6 @@ async def websocket_endpoint(
     username: str = None,
     session: ChatSession = Depends(get_ws_session),
     transport: "WS" = Depends(get_session_transport),
-    ws_session: str | None = Cookie(default=None),
 ):
     if not session:
         await websocket.close(code=1008, reason="Invalid session")
@@ -369,8 +367,6 @@ async def websocket_endpoint(
     except Exception as e:
         log.exception(f"Unexpected error in WebSocket: {e}")
     finally:
-        # Extract session_id from token for cleanup
-        if ws_session:
-            payload = decode_ws_token(ws_session)
-            if payload and payload.get("sub"):
-                transport.remove_session(payload["sub"])
+        # Not via the cookie: its token expires after WS_SESSION_EXPIRE_MINUTES,
+        # and a longer chat would then leave its thread running.
+        transport.remove_session(session.session_id)

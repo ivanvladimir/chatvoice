@@ -63,6 +63,8 @@ from ...utils.project import (
     list_project_files,
     project_directory_exists,
     python_files,
+    reload_project_directory,
+    run_git,
     validate_git_url,
 )
 from ..dependencies import (
@@ -560,6 +562,126 @@ async def get_project_readme_htmx(
             "request": request,
             "content": content_html,
             "filename": readme_path.name,
+        },
+    )
+
+
+def _parse_changes(status: str, numstat: str) -> list[dict]:
+    """Join `git status --porcelain` with `git diff --numstat HEAD` per path."""
+    counts = {}
+    for line in numstat.splitlines():
+        added, deleted, path = line.split("\t", 2)
+        # Renames show as "old => new"; key on the new name like status does
+        counts[path.split(" => ")[-1]] = (added, deleted)
+    changes = []
+    for line in status.splitlines():
+        code, path = line[:2].strip(), line[3:].split(" -> ")[-1]
+        added, deleted = counts.get(path, ("", ""))
+        changes.append(
+            {"status": code, "path": path, "added": added, "deleted": deleted}
+        )
+    return changes
+
+
+async def _render_changes(
+    request: Request,
+    ctx: RuntimeContext,
+    base_path: Path,
+    project: dict,
+    can_edit: bool,
+) -> Response:
+    """The git changes card, or nothing when the project isn't a git repo."""
+    if not (base_path / ".git").exists():
+        return HTMLResponse(content="")
+
+    try:
+        last_commit, status, numstat = await asyncio.gather(
+            run_git(base_path, "log", "-1", "--format=%h · %s · %cr"),
+            run_git(base_path, "status", "--porcelain", "--untracked-files=all"),
+            run_git(base_path, "diff", "--numstat", "HEAD"),
+        )
+    except GitImportError:
+        log.exception("project_changes_failed", project_uuid=str(project["uuid"]))
+        return HTMLResponse(content="")
+
+    return ctx.templates_api.TemplateResponse(
+        request=request,
+        name="projects/changes_content.html",
+        context={
+            "request": request,
+            "project": project,
+            "can_reload": can_edit
+            and bool(project["source_url"])
+            and project["import_status"] in ("ready", "review"),
+            "last_commit": last_commit.strip(),
+            "changes": _parse_changes(status, numstat),
+        },
+    )
+
+
+@router.get("/{project_uuid}/changes", response_class=HTMLResponse)
+async def get_project_changes_htmx(
+    request: Request,
+    project_uuid: UUID,
+    db: Annotated[AsyncSession, Depends(async_get_db)],
+    ctx: RuntimeContext = Depends(get_default_context),
+    current_user: dict = Depends(get_current_project_viewer),
+):
+    """HTMX endpoint: files changed since the last commit, for git projects."""
+    base_path, project = await get_project_base(project_uuid, db, current_user)
+    can_edit = await _can_edit(project_uuid, db, current_user)
+    return await _render_changes(request, ctx, base_path, project, can_edit)
+
+
+@router.post("/{project_uuid}/reload", response_class=Response)
+async def reload_project_htmx(
+    project_uuid: UUID,
+    db: Annotated[AsyncSession, Depends(async_get_db)],
+    current_user: dict = Depends(get_current_editor_or_admin),
+):
+    """Replace an imported project's files with its repository's latest commit."""
+    base_path, project = await get_project_base(
+        project_uuid, db, current_user, need_edit=True
+    )
+    if not project["source_url"] or project["import_status"] not in (
+        "ready",
+        "review",
+    ):
+        raise HTTPException(
+            status_code=409, detail="Este proyecto no se puede recargar ahora."
+        )
+
+    async def block_runs() -> None:
+        # Before new files land: a new .py must never run while the project
+        # still says "ready". A failure after this leaves it in review (safe).
+        await crud_projects.update(
+            db, object=ProjectUpdate(import_status="review"), uuid=project_uuid
+        )
+
+    try:
+        py_changed = await reload_project_directory(
+            base_path, project["source_url"], before_change=block_runs
+        )
+    except (GitImportError, ValueError) as e:
+        log.warning("project_reload_failed", project_uuid=str(project_uuid))
+        raise HTTPException(status_code=502, detail=str(e))
+
+    message = "Proyecto recargado desde el repositorio."
+    if not py_changed:
+        await crud_projects.update(
+            db,
+            object=ProjectUpdate(import_status=project["import_status"]),
+            uuid=project_uuid,
+        )
+    else:
+        # .py files run unsandboxed: new or changed ones need an admin again.
+        message += " Trae plugins (.py) nuevos o cambiados: un administrador debe aprobarlos antes de usarlo."
+    log.info("project_reloaded", project_uuid=str(project_uuid), py_changed=py_changed)
+    return _hx_trigger(
+        Response(status_code=204),
+        **{
+            "reload-protected": None,
+            "show-toast": {"message": message, "type": "success"},
         },
     )
 

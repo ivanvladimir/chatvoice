@@ -33,7 +33,6 @@ class CryptSettings:
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 60
     REFRESH_TOKEN_EXPIRE_DAYS: int = 7
     WS_SESSION_EXPIRE_MINUTES: int = 120
-    VERIFICATION_TOKEN_EXPIRE_MINUTES: int = 60
 
     @model_validator(mode="after")
     def check_secret_key_is_set(self) -> "CryptSettings":

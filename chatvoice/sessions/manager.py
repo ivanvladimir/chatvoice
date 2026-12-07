@@ -38,8 +38,8 @@ class SessionManager:
         wait: float = 2.0,
     ) -> ChatSession:
         """
-        Atomically replace any existing session(s) for this (user_id,
-        script_name) with a new one.
+        Atomically replace any existing session(s) of this user on this bot
+        folder with a new one (script_name is only used in the log).
 
         Unlike calling remove_by_user_and_script() followed by create()
         separately, the "find stale sessions for this user+script" and
@@ -59,7 +59,9 @@ class SessionManager:
             stale_ids = [
                 sid
                 for sid, s in self._sessions.items()
-                if s.user_id == user_id and s.interpreter_name == script_name
+                # By folder, not name: alice/encuesta and bob/encuesta differ.
+                if s.user_id == user_id
+                and s.interpreter.project_pathname == conversation.project_pathname
             ]
             stale_sessions = [self._sessions.pop(sid) for sid in stale_ids]
             # Forget finished/idle-stopped sessions too, but don't stop() them:

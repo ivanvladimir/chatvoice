@@ -1678,6 +1678,9 @@ async def add_conversation_tag_htmx(
         raise HTTPException(status_code=404, detail="Conversation not found")
 
     await _check_conversation_access(db, conversation, current_user)
+    # The UI hides annotation from participants; the API must refuse it too.
+    if not _can_annotate(current_user):
+        raise HTTPException(status_code=403, detail="Only researchers can annotate")
 
     tag = tag.strip()
     tags = list(conversation["tags"])
@@ -1710,6 +1713,9 @@ async def remove_conversation_tag_htmx(
         raise HTTPException(status_code=404, detail="Conversation not found")
 
     await _check_conversation_access(db, conversation, current_user)
+    # The UI hides annotation from participants; the API must refuse it too.
+    if not _can_annotate(current_user):
+        raise HTTPException(status_code=403, detail="Only researchers can annotate")
 
     tags = [t for t in conversation["tags"] if t != tag]
     if tags != conversation["tags"]:
@@ -1743,6 +1749,9 @@ async def create_conversation_document_htmx(
         raise HTTPException(status_code=404, detail="Conversation not found")
 
     await _check_conversation_access(db, conversation, current_user)
+    # The UI hides annotation from participants; the API must refuse it too.
+    if not _can_annotate(current_user):
+        raise HTTPException(status_code=403, detail="Only researchers can annotate")
 
     title = title.strip()
     kind = kind.strip()
@@ -1825,6 +1834,9 @@ async def delete_conversation_document_htmx(
         raise HTTPException(status_code=404, detail="Conversation not found")
 
     await _check_conversation_access(db, conversation, current_user)
+    # The UI hides annotation from participants; the API must refuse it too.
+    if not _can_annotate(current_user):
+        raise HTTPException(status_code=403, detail="Only researchers can annotate")
 
     document = await crud_conversation_documents.get(
         db, id=document_id, conversation_log_id=conversation["id"]

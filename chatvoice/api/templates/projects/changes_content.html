@@ -1,0 +1,45 @@
+{# ─── GIT CHANGES since the last commit ─── #}
+{% set labels = {"M": "Modificado", "A": "Agregado", "D": "Eliminado", "R": "Renombrado", "??": "Nuevo"} %}
+<div class="card bg-base-200 mt-6" id="changes-card">
+    <div class="card-body">
+        <h2 class="card-title text-base gap-2 text-base-content/70">
+            <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 7v8a2 2 0 002 2h6M8 7V5a2 2 0 012-2h4.586a1 1 0 01.707.293l4.414 4.414a1 1 0 01.293.707V15a2 2 0 01-2 2h-2M8 7H6a2 2 0 00-2 2v10a2 2 0 002 2h8a2 2 0 002-2v-2" />
+            </svg>
+            Cambios desde el último commit
+        </h2>
+        <div class="flex flex-wrap items-center justify-between gap-2">
+            <p class="text-sm text-base-content/70">{{ last_commit }}</p>
+            {% if can_reload %}
+            <button type="button" class="btn btn-sm btn-outline"
+                    hx-post="{{ url_for('reload_project_htmx', project_uuid=project.uuid) }}"
+                    hx-swap="none"
+                    hx-disabled-elt="this"
+                    hx-confirm="{% if changes %}Se descartarán {{ changes | length }} cambio(s) locales listados abajo. {% endif %}¿Recargar el proyecto con la última versión de {{ project.source_url }}?">
+                <span class="loading loading-spinner loading-xs htmx-indicator" aria-hidden="true"></span>
+                Recargar desde el repositorio
+            </button>
+            {% endif %}
+        </div>
+        {% if changes %}
+        <table class="table table-sm">
+            <thead>
+                <tr><th>Estado</th><th>Archivo</th><th class="text-right">Líneas</th></tr>
+            </thead>
+            <tbody>
+                {% for c in changes %}
+                <tr>
+                    <td><span class="badge badge-soft badge-sm">{{ labels.get(c.status, c.status) }}</span></td>
+                    <td class="font-mono text-xs break-all">{{ c.path }}</td>
+                    <td class="text-right font-mono text-xs whitespace-nowrap">
+                        {% if c.added and c.added != "-" %}<span class="text-success">+{{ c.added }}</span> <span class="text-error">−{{ c.deleted }}</span>{% endif %}
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+        {% else %}
+        <p class="text-sm">Sin cambios: los archivos coinciden con el último commit.</p>
+        {% endif %}
+    </div>
+</div>
