@@ -4,7 +4,6 @@ from contextlib import _AsyncGeneratorContextManager, asynccontextmanager
 from pathlib import Path
 from typing import Any
 
-import anyio
 import fastapi
 
 from fastapi import APIRouter, Depends, FastAPI, Request
@@ -40,11 +39,6 @@ async def create_tables() -> None:
 
 
 # -------------- application --------------
-async def set_threadpool_tokens(number_of_tokens: int = 100) -> None:
-    limiter = anyio.to_thread.current_default_thread_limiter()
-    limiter.total_tokens = number_of_tokens
-
-
 def lifespan_factory(
     settings: (
         DatabaseSettings
@@ -63,8 +57,6 @@ def lifespan_factory(
 
         initialization_complete = Event()
         app.state.initialization_complete = initialization_complete
-
-        # await set_threadpool_tokens()
 
         try:
             # Setting the starting time
@@ -194,7 +186,11 @@ def create_application(
             ClientCacheMiddleware, max_age=settings.CLIENT_CACHE_MAX_AGE
         )
 
-    if isinstance(settings, CORSSettings):
+    if isinstance(settings, CORSSettings) and settings.CORS_ORIGINS:
+        if "*" in settings.CORS_ORIGINS:
+            raise ValueError(
+                "CORS_ORIGINS cannot include '*' when allow_credentials=True."
+            )
         application.add_middleware(
             CORSMiddleware,
             allow_origins=settings.CORS_ORIGINS,

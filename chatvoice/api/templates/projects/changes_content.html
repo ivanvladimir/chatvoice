@@ -1,45 +1,81 @@
-{# ─── GIT CHANGES since the last commit ─── #}
-{% set labels = {"M": "Modificado", "A": "Agregado", "D": "Eliminado", "R": "Renombrado", "??": "Nuevo"} %}
-<div class="card bg-base-200 mt-6" id="changes-card">
-    <div class="card-body">
-        <h2 class="card-title text-base gap-2 text-base-content/70">
-            <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
-                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 7v8a2 2 0 002 2h6M8 7V5a2 2 0 012-2h4.586a1 1 0 01.707.293l4.414 4.414a1 1 0 01.293.707V15a2 2 0 01-2 2h-2M8 7H6a2 2 0 00-2 2v10a2 2 0 002 2h8a2 2 0 002-2v-2" />
-            </svg>
-            Cambios desde el último commit
-        </h2>
-        <div class="flex flex-wrap items-center justify-between gap-2">
-            <p class="text-sm text-base-content/70">{{ last_commit }}</p>
-            {% if can_reload %}
-            <button type="button" class="btn btn-sm btn-outline"
-                    hx-post="{{ url_for('reload_project_htmx', project_uuid=project.uuid) }}"
-                    hx-swap="none"
-                    hx-disabled-elt="this"
-                    hx-confirm="{% if changes %}Se descartarán {{ changes | length }} cambio(s) locales listados abajo. {% endif %}¿Recargar el proyecto con la última versión de {{ project.source_url }}?">
-                <span class="loading loading-spinner loading-xs htmx-indicator" aria-hidden="true"></span>
-                Recargar desde el repositorio
-            </button>
-            {% endif %}
-        </div>
-        {% if changes %}
-        <table class="table table-sm">
-            <thead>
-                <tr><th>Estado</th><th>Archivo</th><th class="text-right">Líneas</th></tr>
-            </thead>
-            <tbody>
-                {% for c in changes %}
-                <tr>
-                    <td><span class="badge badge-soft badge-sm">{{ labels.get(c.status, c.status) }}</span></td>
-                    <td class="font-mono text-xs break-all">{{ c.path }}</td>
-                    <td class="text-right font-mono text-xs whitespace-nowrap">
-                        {% if c.added and c.added != "-" %}<span class="text-success">+{{ c.added }}</span> <span class="text-error">−{{ c.deleted }}</span>{% endif %}
-                    </td>
-                </tr>
-                {% endfor %}
-            </tbody>
-        </table>
-        {% else %}
-        <p class="text-sm">Sin cambios: los archivos coinciden con el último commit.</p>
-        {% endif %}
+{# ─── GIT: edits made here since the repository version ─── #}
+{% set labels = {"M": "Editado", "A": "Nuevo", "D": "Eliminado", "R": "Renombrado", "??": "Nuevo"} %}
+{% set ns = namespace(new=0) %}
+{% for c in changes %}{% if c.status == '??' or c.status.startswith('A') %}{% set ns.new = ns.new + 1 %}{% endif %}{% endfor %}
+{% set edited = changes | length - ns.new %}
+<section id="changes-card" aria-labelledby="changes-title" class="border border-base-300 rounded-box"
+         @htmx:before-request="reloading = true" @htmx:after-request="reloading = false">
+    <div class="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 px-4 pt-3 pb-1">
+        <h2 id="changes-title" class="text-xs"><span class="font-semibold">Ediciones hechas aquí</span> <span class="text-base-content/70">No se envían a {{ host }}</span></h2>
+        <p class="text-xs text-base-content/70 min-w-0">
+            Versión del repositorio: <span class="font-mono">{{ commit.sha }}</span> · <span class="break-words">{{ commit.message }}</span> · {{ commit.date }}
+        </p>
     </div>
-</div>
+
+    {% if changes %}
+    <ul class="pb-1">
+        {% for c in changes %}
+        {% set kind = 'new' if (c.status == '??' or c.status.startswith('A')) else ('gone' if c.status.startswith('D') else 'edit') %}
+        <li class="flex items-center gap-3 px-4 py-2">
+            <span class="badge badge-soft badge-sm w-24 shrink-0 justify-center text-base-content {{ {'new': 'badge-success', 'gone': 'badge-error', 'edit': 'badge-warning'}[kind] }}">{{ labels.get(c.status, labels.get(c.status[:1], c.status)) }}</span>
+            <span class="font-mono text-sm break-all min-w-0">{{ c.path }}</span>
+            {% if c.added and c.added != "-" %}
+            <span class="ml-auto shrink-0 font-mono text-xs tabular-nums whitespace-nowrap" aria-label="{{ c.added }} líneas agregadas, {{ c.deleted }} quitadas">
+                <span class="text-success">+{{ c.added }}</span> <span class="text-error">−{{ c.deleted }}</span>
+            </span>
+            {% endif %}
+        </li>
+        {% endfor %}
+    </ul>
+    {% else %}
+    <p class="px-4 pb-3 text-sm text-base-content/80">Sin ediciones: los archivos coinciden con la versión del repositorio.</p>
+    {% endif %}
+
+    {% if can_reload %}
+    <div class="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3 border-t border-base-300">
+        <p role="status" class="flex items-center gap-2 text-sm min-w-0">
+            <span x-show="reloading" x-cloak class="loading loading-spinner loading-xs shrink-0" aria-hidden="true"></span>
+            <span x-text="reloading ? 'Descargando la última versión de {{ host }}… puede tardar hasta un minuto.' : ''"></span>
+        </p>
+        <button type="button" class="btn btn-outline btn-sm max-sm:min-h-11 ml-auto"
+                @click="$el.closest('section').querySelector('dialog').showModal()" :disabled="reloading">
+            Traer la última versión
+        </button>
+    </div>
+
+    <dialog class="modal modal-bottom sm:modal-middle" aria-labelledby="reload-title">
+        <div class="modal-box">
+            <h3 id="reload-title" class="font-bold text-lg">¿Traer la última versión de {{ host }}?</h3>
+            {% if changes %}
+            <div class="alert alert-error alert-soft text-base-content text-sm mt-3 flex-col items-start gap-1">
+                <p class="font-medium">Todo el proyecto se reemplaza con la versión del repositorio:</p>
+                <ul class="list-disc pl-5">
+                    {% if edited %}<li>Se {{ 'pierde' if edited == 1 else 'pierden' }} {{ edited }} {{ 'edición hecha' if edited == 1 else 'ediciones hechas' }} aquí.</li>{% endif %}
+                    {% if ns.new %}<li>Se {{ 'borra' if ns.new == 1 else 'borran' }} {{ ns.new }} {{ 'archivo nuevo que solo existe' if ns.new == 1 else 'archivos nuevos que solo existen' }} aquí.</li>{% endif %}
+                </ul>
+            </div>
+            <p class="pt-3 text-sm text-base-content/80">No se puede deshacer. Si quieres conservarlos, descarga el ZIP primero.</p>
+            {% else %}
+            <p class="pt-3 text-sm text-base-content/80">No hay ediciones hechas aquí, así que no se pierde nada.</p>
+            {% endif %}
+            <p class="pt-2 text-sm text-base-content/80">Si trae plugins (.py) nuevos o cambiados, el bot se pausa hasta que un administrador los revise.</p>
+            <div class="modal-action flex-wrap">
+                <button type="button" class="btn btn-ghost btn-sm max-sm:min-h-11" @click="$el.closest('dialog').close()" autofocus>Cancelar</button>
+                {% if changes %}
+                <button type="button" class="btn btn-outline btn-sm max-sm:min-h-11 gap-1.5" @click="downloadProjectZip()" :disabled="downloadingZip">
+                    <span x-show="downloadingZip" x-cloak class="loading loading-spinner loading-xs" aria-hidden="true"></span>
+                    Descargar ZIP
+                </button>
+                {% endif %}
+                <button type="button" class="btn btn-sm max-sm:min-h-11 {{ 'btn-error' if changes else 'btn-primary' }}"
+                        hx-post="{{ url_for('reload_project_htmx', project_uuid=project.uuid) }}"
+                        hx-swap="none"
+                        @click="$el.closest('dialog').close()">
+                    {{ 'Reemplazar con la última versión' if changes else 'Traer la última versión' }}
+                </button>
+            </div>
+        </div>
+        <form method="dialog" class="modal-backdrop"><button>Cerrar</button></form>
+    </dialog>
+    {% endif %}
+</section>

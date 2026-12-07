@@ -124,7 +124,6 @@ class ProjectUpdate(BaseModel):
     """Schema for updating a project. All fields are optional."""
 
     name: str | None = Field(default=None, min_length=1, max_length=100)
-    directory_path: str | None = Field(default=None, min_length=1, max_length=500)
     description: str | None = Field(default=None)
     is_active: bool | None = Field(default=None)
     import_status: str | None = Field(default=None, max_length=20)
@@ -132,7 +131,7 @@ class ProjectUpdate(BaseModel):
 
 
 class ProjectUpdateInternal(ProjectUpdate):
-    udated_at: datetime = None
+    updated_at: datetime | None = None
 
 
 class ProjectRead(BaseModel):

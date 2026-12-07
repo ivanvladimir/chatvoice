@@ -120,9 +120,24 @@ class ConversationLogStore:
                 )
             )
 
-    def list_documents(self, user_id: int, script_name: str) -> list[dict]:
-        """All documents attached across every ConversationLog run of
-        `script_name` by `user_id`, newest-updated first."""
+    def _project_scope(
+        self, script_name: str, project_id: Optional[int]
+    ) -> list:
+        if project_id is not None:
+            return [ConversationLog.project_id == project_id]
+        return [
+            ConversationLog.project_id.is_(None),
+            ConversationLog.script_name == script_name,
+        ]
+
+    def list_documents(
+        self,
+        user_id: int,
+        script_name: str,
+        project_id: Optional[int] = None,
+    ) -> list[dict]:
+        """All documents attached across every ConversationLog run of this
+        project (or built-in script) by `user_id`, newest-updated first."""
         with get_db_ctx() as db:
             rows = (
                 db.execute(
@@ -130,7 +145,7 @@ class ConversationLogStore:
                     .join(ConversationLog)
                     .where(
                         ConversationLog.user_id == user_id,
-                        ConversationLog.script_name == script_name,
+                        *self._project_scope(script_name, project_id),
                     )
                     # id as a tiebreaker: SQLite's CURRENT_TIMESTAMP only has
                     # second resolution, so two saves in the same second tie
@@ -162,17 +177,21 @@ class ConversationLogStore:
             return _document_to_dict(doc) if doc else None
 
     def get_latest_document_by_title(
-        self, user_id: int, script_name: str, title: str
+        self,
+        user_id: int,
+        script_name: str,
+        title: str,
+        project_id: Optional[int] = None,
     ) -> Optional[dict]:
         """Most recently updated document with this exact title, among all
-        ConversationLog runs of `script_name` by `user_id`."""
+        ConversationLog runs of this project (or built-in script) by `user_id`."""
         with get_db_ctx() as db:
             doc = db.execute(
                 select(ConversationDocument)
                 .join(ConversationLog)
                 .where(
                     ConversationLog.user_id == user_id,
-                    ConversationLog.script_name == script_name,
+                    *self._project_scope(script_name, project_id),
                     ConversationDocument.title == title,
                 )
                 .order_by(

@@ -82,15 +82,6 @@ async def get_current_admin(
     return current_user
 
 
-async def get_current_editor(
-    current_editor: Annotated[dict, Depends(get_current_user)],
-) -> dict:
-    if not current_editor["role"] == "editor":
-        raise ForbiddenException("You do not have enough privileges.")
-
-    return current_editor
-
-
 async def get_current_editor_or_admin(
     current_user: Annotated[dict, Depends(get_current_user)],
 ) -> dict:

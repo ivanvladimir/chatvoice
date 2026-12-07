@@ -254,7 +254,7 @@ def test_llm_provider_none_needs_no_key(monkeypatch):
 def test_file_path_cannot_escape_project(tmp_path):
     from fastapi import HTTPException
 
-    from chatvoice.api.v1.project import _validate_file_path
+    from chatvoice.api.v1.project_files import _validate_file_path
 
     base = tmp_path.resolve()
     assert _validate_file_path(base, "resources/a.yaml") == base / "resources/a.yaml"
@@ -410,7 +410,7 @@ def test_regex_budget_is_shared_per_request(monkeypatch):
     import regex
     from fastapi import HTTPException
 
-    from chatvoice.api.v1 import conversations as conv
+    from chatvoice.api.v1 import conversation_stats as conv
 
     monkeypatch.setattr(conv, "REGEX_BUDGET_SECONDS", 0.3)
     slow = regex.compile(r"(a|aa)+$")  # times out in the `regex` library
@@ -432,7 +432,7 @@ def test_regex_budget_is_shared_per_request(monkeypatch):
 
 
 def test_csv_quotes_formulas_but_not_numbers():
-    from chatvoice.api.v1.conversations import _csv_safe
+    from chatvoice.api.v1.conversation_export import _csv_safe
 
     assert _csv_safe('=HYPERLINK("x")') == '\'=HYPERLINK("x")'
     assert _csv_safe("@SUM(A1)") == "'@SUM(A1)"

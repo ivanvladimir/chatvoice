@@ -1,4 +1,4 @@
-from chatvoice.api.v1.project import _content_problem
+from chatvoice.api.v1.project_files import _content_problem
 from chatvoice.core.conversation import script_errors
 
 

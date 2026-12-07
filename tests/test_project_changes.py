@@ -3,7 +3,7 @@ import subprocess
 
 import pytest
 
-from chatvoice.api.v1.project import _parse_changes
+from chatvoice.api.v1.project_files import _parse_changes
 
 
 def test_parse_changes_joins_status_and_counts():

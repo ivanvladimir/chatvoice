@@ -109,12 +109,12 @@ class Conversation:
         settings.update(settings_)
         self.load_settings(settings)
 
-        slots = definition.get("slots", {})
-        slots.update(slots_)
-        # The merged settings (defaults < main.yaml < caller), so templates can
-        # read e.g. `_settings['_name_system']` on every transport.
-        slots.update({"_settings": self.settings})
-        self.load_slots(slots, filename.endswith("main.yaml"))
+        default_slots = dict(definition.get("slots") or {})
+        # Remembered memory (KB) overrides main.yaml defaults; explicit caller
+        # slots and merged _settings always sit on top.
+        self.load_slots(default_slots, filename.endswith("main.yaml"))
+        self.slots.update(slots_)
+        self.slots["_settings"] = self.settings
 
         self.commands = list(definition.get("script", {}))
         # Runs once, in the background, after the session ends (see
@@ -204,6 +204,7 @@ class Conversation:
             exec(compiled_code, restricted_globals, restricted_locals)
 
     def load_slots(self, slots_: dict, main: bool = True):
+        self.slots = dict(slots_)
         if main:
             with get_db_ctx() as db:
                 result = db.execute(
@@ -214,11 +215,8 @@ class Conversation:
                     )
                 )
                 kb = result.scalar_one_or_none()
-                if kb:
-                    self.slots = dict(kb.payload)
-                else:
-                    self.slots = dict()
-        self.slots.update(slots_)
+                if kb and kb.payload:
+                    self.slots.update(kb.payload)
 
     def load_strategies(self, strategies_: dict):
         self.strategies = {}
@@ -237,7 +235,7 @@ class Conversation:
                 }
             else:
                 log.info(
-                    f"Conversation '{filename}' already in {self.basename}, it will be ignored"
+                    f"Conversation '{filename}' already in {self.name}, it will be ignored"
                 )
 
     def load_settings(self, settings_: dict):

@@ -18,7 +18,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.websockets import WebSocketState
 
-from ...core.config import settings
+from ...core.config import EnvironmentOption, settings
 from ...core.db.database import async_get_db
 from ...core.dependencies.paths import RuntimeContext, get_project_context
 from ...core.interpreter import Interpreter
@@ -75,16 +75,23 @@ async def establish_ws_session(
     db: Annotated[AsyncSession, Depends(async_get_db)],
     username: str = None,
 ):
-    # Validate script exists to fail fast
+    # Validate script stays inside conversations/ and exists to fail fast
+    conversations_root = settings.resolved_conversation_dir().resolve()
     if ctx.default:
-        if username:
-            script_path = ctx.root / username / script
-        else:
-            script_path = ctx.root / script
+        raw_path = (
+            conversations_root / username / script
+            if username
+            else conversations_root / script
+        )
     else:
-        script_path = ctx.root
+        raw_path = ctx.root
+    script_path = raw_path.resolve()
 
-    if not script_path.exists():
+    if (
+        script_path == conversations_root
+        or not script_path.is_relative_to(conversations_root)
+        or not script_path.is_dir()
+    ):
         raise HTTPException(status_code=404, detail=f"Script '{script}' not found")
 
     user_id = current_user["id"]
@@ -138,6 +145,7 @@ async def establish_ws_session(
             settings={},
             llm_client=request.app.state.llm_client,
             conversation_log_id=conversation_log["id"] if conversation_log else None,
+            project_id=project_id,
         )
     except ValueError as e:
         # Bad YAML or script lines (Conversation.check_script): the chat page
@@ -191,7 +199,7 @@ async def establish_ws_session(
         path="/",
         httponly=True,
         samesite="lax",
-        secure=settings.ENVIRONMENT == "production",
+        secure=settings.FORCE_HTTPS or settings.ENVIRONMENT != EnvironmentOption.LOCAL,
     )
 
     return response

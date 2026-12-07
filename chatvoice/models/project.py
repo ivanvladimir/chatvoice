@@ -88,5 +88,5 @@ class Project(Base):
 
     def __repr__(self) -> str:
         return (
-            f"<project id={self.id!r} name={self.name!r} dir={self.directory_path!r}>"
+            f"<project id={self.id!r} name={self.name!r} project_name={self.project_name!r}>"
         )

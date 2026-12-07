@@ -53,6 +53,14 @@ class ClientCacheMiddleware(BaseHTTPMiddleware):
         ----
             - This method is automatically called by Starlette for processing the request-response cycle.
         """
+        # Read path before call_next: mounted sub-apps (like /static) mutate
+        # scope["root_path"] during dispatch.
+        root_path = request.scope.get("root_path", "")
+        path = request.url.path.removeprefix(root_path)
         response: Response = await call_next(request)
-        response.headers["Cache-Control"] = f"public, max-age={self.max_age}"
+        if "cache-control" not in response.headers:
+            if request.method == "GET" and path.startswith("/static/"):
+                response.headers["Cache-Control"] = f"public, max-age={self.max_age}"
+            else:
+                response.headers["Cache-Control"] = "private, no-store"
         return response

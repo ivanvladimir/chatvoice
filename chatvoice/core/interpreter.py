@@ -44,6 +44,7 @@ class Interpreter:
         memory_store: Optional[Any] = None,  # Injected for testability
         conversation_log_id: Optional[int] = None,
         conversation_store: Optional[Any] = None,  # Injected for testability
+        project_id: Optional[int] = None,
     ):
         """
         Initialize the Interpreter and the root Conversation.
@@ -98,16 +99,16 @@ class Interpreter:
         self.memory_store = memory_store or SqlAlchemyMemoryStore()
         self.conversation_log_id = conversation_log_id
         self.conversation_store = conversation_store or ConversationLogStore()
+        self.project_id = project_id
 
-        # Base context passed to all commands
+        # Base context passed to all commands (per-conversation resources are
+        # resolved from self.state.conversation on each _dispatch call).
         self.ctx: Dict[str, Any] = {
-            "conversations": self.conversation.conversations,
-            "templates": self.conversation.templates,
-            "prompts": self.conversation.prompts,
             "llm_client": self.llm_client,
             "memory_store": self.memory_store,
             "state": self.state,
             "project_name": self.name,
+            "project_id": self.project_id,
             "history": self.history,
             "conversation_log_id": self.conversation_log_id,
             "conversation_store": self.conversation_store,
@@ -329,8 +330,10 @@ class Interpreter:
             self.state.conversation = old_conversation
             self.state.commands = commands
             log.info("Resuming execution of parent conversation")
-            # Sync the evaluator with the parent conversation's updated slots
-            self.evaluator.update_slots(self.state.conversation.slots)
+            # Sync the evaluator with the parent conversation's plugins and updated slots
+            self.evaluator.set_scope(
+                old_conversation._restricted_locals, old_conversation.slots
+            )
 
     def _dispatch(
         self, c: Command, is_continuation: bool, callback: callable
@@ -342,8 +345,12 @@ class Interpreter:
             raise InterpreterStop(ValueError(f"Unknown command: {c.name}"))
 
         # Build the specific context payload for this exact command execution
+        active_conv = self.state.conversation
         cmd_ctx = {
-            **self.ctx,  # Base context (templates, state, etc.)
+            **self.ctx,  # Base context (llm_client, state, stores, etc.)
+            "conversations": active_conv.conversations,
+            "templates": active_conv.templates,
+            "prompts": active_conv.prompts,
             "is_continuation": is_continuation,
             "prev_status": self.status,
             "memory_store": self.memory_store,

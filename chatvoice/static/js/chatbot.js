@@ -428,11 +428,9 @@ document.addEventListener('alpine:init', () => {
             this.addSystemMessage('Mensajes ocultos en esta pantalla.');
         },
         
-        copyMessage(htmlContent) {
-            const tempDiv = document.createElement("div");
-            tempDiv.innerHTML = htmlContent;
-            const text = tempDiv.innerText || tempDiv.textContent;
-            
+        copyMessage(content, isHtml = true) {
+            const text = isHtml ? this._plainText(content) : String(content ?? '');
+
             navigator.clipboard.writeText(text).then(() => {
                 document.dispatchEvent(new CustomEvent('show-toast', { detail: { message: 'Copiado al portapapeles', type: 'success' } }));
             });
@@ -451,17 +449,15 @@ document.addEventListener('alpine:init', () => {
 
             this.messages.forEach(m => {
                 if (m.type === 'message') {
-                    const tempDiv = document.createElement("div");
-                    tempDiv.innerHTML = m.content;
-                    const cleanText = tempDiv.innerText || tempDiv.textContent;
+                    const cleanText = m.side === 'user'
+                        ? String(m.content ?? '')
+                        : this._plainText(m.content);
                     exportLines.push(`[${m.timestamp}] ${m.user || 'Bot'}: ${cleanText}`);
                 } 
                 else if (m.type === 'divider' && this.debugMode) {
                     let dividerText = `\n--- [ ${m.tag || 'DEBUG STEP'} ] ---`;
                     if (m.message) {
-                        const tempDiv = document.createElement("div");
-                        tempDiv.innerHTML = m.message;
-                        const cleanMsg = tempDiv.innerText || tempDiv.textContent;
+                        const cleanMsg = this._plainText(m.message);
                         dividerText += `\n> ${cleanMsg.trim()}`;
                     }
                     exportLines.push(dividerText);

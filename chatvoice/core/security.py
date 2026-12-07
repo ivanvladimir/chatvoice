@@ -148,19 +148,21 @@ async def verify_token(
     token: str, expected_token_type: TokenType, db: AsyncSession
 ) -> TokenData | None:
     """Verify an HTTP auth token. Checks the DB blacklist."""
-    is_blacklisted = await crud_token_blacklist.exists(db, token=token)
-    if is_blacklisted:
-        return None
-
     try:
         payload = jwt.decode(
             token, SECRET_KEY.get_secret_value(), algorithms=[ALGORITHM]
         )
-        if payload.get("token_type") != expected_token_type or not payload.get("sub"):
-            return None
-        return TokenData(username_or_email=payload.get("sub"))
     except jwt.InvalidTokenError:
         return None
+
+    sub = payload.get("sub")
+    if payload.get("token_type") != expected_token_type or not sub:
+        return None
+
+    if await crud_token_blacklist.exists(db, token=token):
+        return None
+
+    return TokenData(username_or_email=sub)
 
 
 async def blacklist_token(token: str, db: AsyncSession) -> None:

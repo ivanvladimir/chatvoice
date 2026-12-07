@@ -90,6 +90,9 @@ def cmd_solve(
 
         state.conversation = Conversation(**conv_args)
         state.commands = list(state.conversation.commands)
+        evaluator.set_scope(
+            state.conversation._restricted_locals, state.conversation.slots
+        )
     else:
         # It's a strategy
         state.stack.append((state.commands,))
@@ -371,12 +374,13 @@ def cmd_llm_extract(
                 "error": "Missing prompt key or text",
             }
 
-        if len(args) > 1:
+        if len(args) > 2:
             log.warning(
-                f"cmd_llm_extract expects 1 argument, but received {len(args)}. Extra arguments will be ignored."
+                f"cmd_llm_extract expects 1-2 arguments, but received {len(args)}. Extra arguments will be ignored."
             )
 
         prompt = _resolve_prompt_text(args[0], prompts, evaluator)
+        variable = args[1] if len(args) >= 2 else None
 
     # Call the LLM (Extract client from context)
     llm_client = ctx.get("llm_client")
@@ -407,7 +411,7 @@ def cmd_llm_extract(
 
     # CRITICAL: Use update_slots() so the evaluator rebuilds its internal
     # simpleeval context.
-    if not "_level" in response:
+    if "_level" not in response:
         if variable:
             # `output: <name>` was given: store the extraction under that
             # slot name rather than scattering the LLM's own JSON keys.
@@ -430,8 +434,6 @@ def cmd_llm_extract(
         "value": [value],
         "ok": True,
     }
-
-    return {"command": "llm", "value": [response], "ok": True}
 
 
 def _record_turn(context: Dict[str, Any], role: str, text: str) -> None:
@@ -865,7 +867,9 @@ def cmd_list_documents(
 
     conversation = ctx["state"].conversation
     documents = conversation_store.list_documents(
-        user_id=conversation.user_id, script_name=ctx.get("project_name", "")
+        user_id=conversation.user_id,
+        script_name=ctx.get("project_name", ""),
+        project_id=ctx.get("project_id"),
     )
 
     # Listing is metadata-only (no content) -- already newest-updated first.
@@ -950,7 +954,7 @@ def cmd_load_document(
         document = conversation_store.get_document_by_uuid(user_id, document_uuid)
     else:
         document = conversation_store.get_latest_document_by_title(
-            user_id, script_name, identifier
+            user_id, script_name, identifier, project_id=ctx.get("project_id")
         )
 
     if document is None:

@@ -42,8 +42,9 @@ class WS:
 
         session = self.session_manager.get(session_id)
 
-        # Check if the thread is actually alive
-        if session and not session._thread.is_alive():
+        # A fast-finishing script (e.g. say-only) can exit before the browser
+        # connects, leaving unread messages in _outbox; only drop once drained.
+        if session and not session._thread.is_alive() and session._outbox.empty():
             log.warning(f"Session {session_id} found but thread is dead, cleaning up")
             self.remove_session(session_id)
             return None

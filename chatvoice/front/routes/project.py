@@ -5,7 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ...api.v1.conversations import HISTOGRAM_VIEWS, HistogramMetric
+from ...api.v1.conversation_stats import HISTOGRAM_VIEWS, HistogramMetric
 from ...core.db.database import async_get_db
 from ...core.dependencies.paths import RuntimeContext, get_default_context
 from ...crud.projects import crud_projects

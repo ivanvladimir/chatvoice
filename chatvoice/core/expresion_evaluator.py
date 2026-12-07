@@ -35,6 +35,12 @@ class ExpressionEvaluator:
         self.slots.update(new_slots)
         self._build_context()  # Ensure simpleeval sees the new variables
 
+    def set_scope(self, restricted_locals: dict, slots: dict):
+        """Switch evaluator to a sub-conversation's (or restored parent's) scope."""
+        self._restricted_locals = restricted_locals
+        self.slots = slots
+        self._build_context()
+
     def update_branch_slots(self, source, path):
         keys = path.split()
 
@@ -46,6 +52,8 @@ class ExpressionEvaluator:
         # Update every key in that branch using the matching key in source
         for key, value in source.items():
             tgt_ref[key] = value
+
+        self._build_context()
 
     def eval_expression(self, expr: str) -> Any:
         """

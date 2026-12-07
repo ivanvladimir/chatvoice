@@ -47,20 +47,23 @@ class RuntimeContext:
 default_runtime_context = RuntimeContext(
     root=settings.resolved_conversation_dir(),
     content_dir=settings.CONTENT_DIR_PATH,
-    templates_front=_sandboxed_templates(settings.TEMPLATES_FRONT_PATH),
+    templates_front=_sandboxed_templates(
+        [settings.TEMPLATES_FRONT_PATH, settings.TEMPLATES_API_PATH]
+    ),
     templates_api=_sandboxed_templates(settings.TEMPLATES_API_PATH),
     default=True,
 )
 
 
 # @lru_cache(maxsize=None)
-def _build_jinja(username: Path, project_name: str) -> RuntimeContext:
+def _build_jinja(username: str | None, project_name: str | None) -> RuntimeContext:
     if not project_name:
         return default_runtime_context
-    if username:
-        directory = Path(settings.resolved_conversation_dir()) / username / project_name
-    else:
-        directory = Path(settings.resolved_conversation_dir()) / project_name
+    root = Path(settings.resolved_conversation_dir()).resolve()
+    raw = root / username / project_name if username else root / project_name
+    directory = raw.resolve()
+    if directory == root or not directory.is_relative_to(root):
+        return default_runtime_context
 
     config_path = directory / "config.toml"
     if config_path.exists():
@@ -90,7 +93,11 @@ def _build_jinja(username: Path, project_name: str) -> RuntimeContext:
             # Project templates first, core as fallback: a project overrides only
             # the files (or blocks) it customizes instead of copying everything.
             templates_front=_sandboxed_templates(
-                [dirs["templates_front"], settings.TEMPLATES_FRONT_PATH]
+                [
+                    dirs["templates_front"],
+                    settings.TEMPLATES_FRONT_PATH,
+                    settings.TEMPLATES_API_PATH,
+                ]
             ),
             templates_api=_sandboxed_templates(
                 [dirs["templates_api"], settings.TEMPLATES_API_PATH]

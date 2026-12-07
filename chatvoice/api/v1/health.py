@@ -71,7 +71,7 @@ async def sessions_status(
     transport = request.app.state.transport
 
     response = {
-        "satus": http_status,
+        "status": STATUS_HEALTHY,
         "count": transport.session_manager.active_count(),
         "sessions": transport.session_manager.list_sessions(),
         "timestamp": datetime.now(UTC).isoformat(timespec="seconds"),

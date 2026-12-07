@@ -1,4 +1,4 @@
-from chatvoice.api.v1.conversations import (
+from chatvoice.api.v1.conversation_stats import (
     _compile_regex,
     _histogram_series,
     _min_max_avg,
@@ -52,7 +52,7 @@ def test_quartiles_stay_within_the_data():
 
 
 def test_number_formats():
-    from chatvoice.api.v1.conversations import _fmt_num, _fmt_seconds
+    from chatvoice.api.v1.conversation_stats import _fmt_num, _fmt_seconds
 
     assert _fmt_num(2.0) == "2" and _fmt_num(9.46) == "9.5" and _fmt_num(None) == "—"
     assert _fmt_seconds(60) == "1m" and _fmt_seconds(119.6) == "2m"
@@ -63,7 +63,7 @@ def test_number_formats():
 def test_idle_tail_flags_sessions_left_open():
     from datetime import datetime, timedelta
 
-    from chatvoice.api.v1.conversations import _idle_tail
+    from chatvoice.api.v1.conversation_stats import _idle_tail
 
     last = datetime(2026, 1, 1, 10, 0)
     assert _idle_tail(last + timedelta(hours=36), last)

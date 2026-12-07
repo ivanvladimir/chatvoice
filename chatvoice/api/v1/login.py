@@ -6,7 +6,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ...api.dependencies import get_current_user
-from ...core.config import settings
+from ...core.config import EnvironmentOption, settings
 from ...core.db.database import async_get_db
 from ...core.exceptions.http_exceptions import (
     UnauthorizedException,
@@ -66,7 +66,7 @@ def clear_refresh_cookie(response: Response) -> None:
     response.delete_cookie(
         key="refresh_token",
         path="/",  # Must match the path used when setting
-        secure=settings.ENVIRONMENT == "production",
+        secure=settings.FORCE_HTTPS or settings.ENVIRONMENT != EnvironmentOption.LOCAL,
         httponly=True,
         samesite="lax",
     )
@@ -79,7 +79,7 @@ def set_refresh_cookie(response: Response, token: str) -> None:
         key="refresh_token",
         value=token,
         httponly=True,
-        secure=settings.ENVIRONMENT == "production",
+        secure=settings.FORCE_HTTPS or settings.ENVIRONMENT != EnvironmentOption.LOCAL,
         samesite="lax",
         max_age=max_age,
         path="/",
